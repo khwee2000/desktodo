@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>할 일 · 맥 바탕화면 할 일 위젯</title>
+<meta name="description" content="맥 바탕화면에 늘 떠 있는 한국어 할 일·일정 위젯. 적는 대로 날짜·시간·반복을 알아듣습니다.">
+<meta property="og:title" content="할 일 · 맥 바탕화면 할 일 위젯">
+<meta property="og:description" content="적는 대로 날짜·시간·반복을 알아듣는 한국어 할 일 위젯. 무료 · 오픈 소스.">
+<meta property="og:image" content="https://khwee2000.github.io/desktodo/images/wide.png">
+<link rel="icon" href="images/icon.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root {
+    --bg: #ffffff;
+    --tile: #f2f4f6;
+    --tile-soft: #f9fafb;
+    --text: #191f28;
+    --sub: #4e5968;
+    --muted: #8b95a1;
+    --accent: #3182f6;
+    --accent-soft: #e8f3ff;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    line-height: 1.6;
+    word-break: keep-all;
+  }
+  img { max-width: 100%; height: auto; display: block; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 72px 0; }
+  h2 { font-size: 30px; line-height: 1.3; margin: 0 0 10px; letter-spacing: -0.02em; }
+  .lead { color: var(--sub); font-size: 17px; margin: 0 0 36px; }
+
+  /* 머리 */
+  .hero { padding: 72px 0 32px; text-align: center; }
+  .hero .icon { width: 96px; margin: 0 auto 20px; }
+  .hero h1 { font-size: 48px; line-height: 1.2; margin: 0 0 14px; letter-spacing: -0.03em; }
+  .hero p { color: var(--sub); font-size: 19px; margin: 0 auto 28px; max-width: 560px; }
+  .buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .button {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 52px; padding: 0 26px; border-radius: 16px;
+    font-size: 17px; font-weight: 700; text-decoration: none;
+  }
+  .button.primary { background: var(--accent); color: #fff; }
+  .button.secondary { background: var(--tile); color: var(--text); }
+  .meta { color: var(--muted); font-size: 14px; margin-top: 16px; }
+  .shots { display: flex; gap: 8px; justify-content: center; align-items: flex-start; margin-top: 40px; }
+  .shots img:first-child { width: 360px; }
+  .shots img:last-child { width: 260px; margin-top: 40px; }
+
+  /* 적는 대로 */
+  .examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .example { background: var(--tile); border-radius: 20px; padding: 20px 22px; }
+  .example .typed { font-size: 17px; font-weight: 700; margin: 0 0 8px; }
+  .example .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: #fff; border-radius: 999px; padding: 4px 11px; font-size: 13.5px; font-weight: 600; color: var(--sub); }
+
+  /* 숫자 타일 */
+  .numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .number { background: var(--tile); border-radius: 20px; padding: 22px; }
+  .number b { display: block; font-size: 36px; line-height: 1.1; color: var(--accent); letter-spacing: -0.02em; margin-bottom: 8px; }
+  .number span { color: var(--sub); font-size: 15px; font-weight: 600; }
+
+  /* 기능 */
+  .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .feature { background: var(--tile-soft); border-radius: 20px; padding: 22px; }
+  .feature h3 { font-size: 17px; margin: 0 0 6px; }
+  .feature p { color: var(--sub); font-size: 15px; margin: 0; }
+
+  /* 화면 */
+  .gallery { display: grid; gap: 28px; justify-items: center; }
+  .gallery > figure { max-width: 760px; }
+  .gallery figure { margin: 0; }
+  .gallery figcaption { color: var(--muted); font-size: 14px; text-align: center; margin-top: 6px; }
+  .gallery .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 24px; justify-content: center; align-items: start; }
+
+  /* 설치 */
+  .steps { display: grid; gap: 12px; counter-reset: step; }
+  .step { background: var(--tile); border-radius: 20px; padding: 22px 22px 22px 70px; position: relative; }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 22px; top: 20px;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-weight: 800; font-size: 16px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .step h3 { margin: 0 0 4px; font-size: 17px; }
+  .step p { margin: 0; color: var(--sub); font-size: 15px; }
+  code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13.5px;
+    background: #fff; border-radius: 8px; padding: 2px 7px; color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  /* 단축키 */
+  .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; }
+  .key { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; }
+  .key kbd { font-family: inherit; font-weight: 700; font-size: 15px; background: var(--tile); border-radius: 8px; padding: 3px 9px; white-space: nowrap; }
+  .key span { color: var(--sub); font-size: 15px; text-align: right; }
+
+  footer { padding: 48px 0 64px; color: var(--muted); font-size: 14px; }
+  footer a { color: var(--sub); }
+
+  @media (max-width: 760px) {
+    section { padding: 52px 0; }
+    .wrap { padding: 0 16px; }
+    .hero h1 { font-size: 36px; }
+    .hero p { font-size: 17px; }
+    h2 { font-size: 24px; }
+    .shots img:first-child { width: 58%; }
+    .shots img:last-child { width: 42%; margin-top: 24px; }
+    .examples, .features, .keys { grid-template-columns: 1fr; }
+    .gallery .pair { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .number b { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero wrap">
+  <img class="icon" src="images/icon.png" alt="">
+  <h1>할 일</h1>
+  <p>맥 바탕화면에 늘 떠 있는 한국어 할 일·일정 위젯. 말하듯 적으면 날짜·시간·반복을 알아들어요.</p>
+  <div class="buttons">
+    <a class="button primary" href="https://github.com/khwee2000/desktodo/releases/latest">내려받기</a>
+    <a class="button secondary" href="https://github.com/khwee2000/desktodo">GitHub에서 보기</a>
+  </div>
+  <div class="meta">무료 · 오픈 소스(MIT) · macOS 15 이상 · Apple Silicon·Intel</div>
+  <div class="shots">
+    <img src="images/tall.png" alt="세로 크기 위젯: 오늘 남은 일, 주간 달력, 오늘·내일 할 일">
+    <img src="images/small.png" alt="작게: 오늘 남은 일과 가까운 일">
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <h2>적는 대로 알아들어요</h2>
+    <p class="lead">입력칸 위에 알아들은 날짜·시간이 칩으로 바로 보여요. 띄어 쓰지 않아도, 붙여넣어도 괜찮아요.</p>
+    <div class="examples">
+      <div class="example">
+        <p class="typed">금요일 오후 3시 면접 !1 #취업</p>
+        <div class="chips"><span class="chip">금요일</span><span class="chip">오후 3:00</span><span class="chip">높음</span><span class="chip">#취업</span></div>
+      </div>
+      <div class="example">
+        <p class="typed">4시부터 5시까지 회의</p>
+        <div class="chips"><span class="chip">오후 4:00~5:00</span></div>
+      </div>
+      <div class="example">
+        <p class="typed">매주 월수금 7시 운동</p>
+        <div class="chips"><span class="chip">매주 월·수·금</span><span class="chip">오후 7:00</span></div>
+      </div>
+      <div class="example">
+        <p class="typed">10.30.(금) 서류 마감</p>
+        <div class="chips"><span class="chip">10/30 (금)</span></div>
+      </div>
+      <div class="example">
+        <p class="typed">밤 12시 자소서 제출</p>
+        <div class="chips"><span class="chip">오늘</span><span class="chip">오후 11:59</span></div>
+      </div>
+      <div class="example">
+        <p class="typed">내일오후3시꽃배달</p>
+        <div class="chips"><span class="chip">내일</span><span class="chip">오후 3:00</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>바탕화면에 두고 쓰기 좋게</h2>
+    <p class="lead">다른 일을 하다가도 한눈에, 필요할 땐 단축키 하나로.</p>
+    <div class="numbers">
+      <div class="number"><b>4가지</b><span>크기 · 작게부터 2단까지</span></div>
+      <div class="number"><b>⌃⌥T</b><span>어디서든 바로 적기</span></div>
+      <div class="number"><b>30일</b><span>지운 일 보관</span></div>
+      <div class="number"><b>0곳</b><span>데이터를 보내는 서버</span></div>
+    </div>
+    <div class="features">
+      <div class="feature"><h3>자동 위치</h3><p>평소엔 다른 창 위에, 전체 화면 앱을 쓰는 동안엔 뒤로 비켜요.</p></div>
+      <div class="feature"><h3>마감 놓치지 않게</h3><p>D-day 고정, 겹치는 시간 경고, 미리 알림과 아침 요약.</p></div>
+      <div class="feature"><h3>새벽에도 헷갈리지 않게</h3><p>0~5시에 쓴 "내일"은 자고 일어난 오늘로 넣어요.</p></div>
+      <div class="feature"><h3>반복 일정</h3><p>매일 · 평일 · 매주 · 격주 · 매월 · N일마다. 다음 회차가 달력에 보여요.</p></div>
+      <div class="feature"><h3>실수해도 괜찮게</h3><p>되돌리기 · 다시 하기, 지운 일은 30일 동안 다시 꺼낼 수 있어요.</p></div>
+      <div class="feature"><h3>캘린더와 함께(선택)</h3><p>캘린더 일정을 옆에 보고, 날짜 있는 할 일을 캘린더에 등록해요.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>화면</h2>
+    <p class="lead">넓게 두면 2단으로, 오른쪽 클릭하면 필요한 동작이 카드로.</p>
+    <div class="gallery">
+      <figure>
+        <img src="images/wide.png" alt="가로 크기: 왼쪽 오늘 시간표, 오른쪽 목록">
+        <figcaption>가로 크기 · 왼쪽에 오늘 시간표</figcaption>
+      </figure>
+      <div class="pair">
+        <figure>
+          <img src="images/menu.png" alt="오른쪽 클릭 메뉴 카드">
+          <figcaption>오른쪽 클릭 메뉴</figcaption>
+        </figure>
+        <figure>
+          <img src="images/yellow.png" alt="옐로 테마">
+          <figcaption>옐로 테마</figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>설치</h2>
+    <p class="lead">애플 개발자 공증을 받지 않은 앱이라, 처음 한 번만 직접 열어 줘야 해요.</p>
+    <div class="steps">
+      <div class="step">
+        <h3>내려받아 옮기기</h3>
+        <p><a href="https://github.com/khwee2000/desktodo/releases/latest">Releases</a>에서 <code>DeskTodo-버전.zip</code>을 받아 압축을 풀고, <code>DeskTodo.app</code>을 '응용 프로그램' 폴더로 옮겨요.</p>
+      </div>
+      <div class="step">
+        <h3>처음 한 번 열어 주기</h3>
+        <p>앱을 열면 macOS가 막아요. 경고를 닫고 시스템 설정 › 개인정보 보호 및 보안에서 'DeskTodo' 옆 <b>그래도 열기</b>를 눌러요. 터미널이 편하면 <code>xattr -dr com.apple.quarantine /Applications/DeskTodo.app</code></p>
+      </div>
+      <div class="step">
+        <h3>바로 쓰기</h3>
+        <p>위젯이 화면 오른쪽 위에 떠요. 메뉴 막대의 체크 목록 아이콘이나 ⌃⌥D로도 꺼낼 수 있어요.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>단축키</h2>
+    <div class="keys">
+      <div class="key"><kbd>⌃⌥T</kbd><span>어디서든 바로 적기</span></div>
+      <div class="key"><kbd>⌃⌥D</kbd><span>위젯 보이기 · 숨기기</span></div>
+      <div class="key"><kbd>⌘Z · ⌘⇧Z</kbd><span>되돌리기 · 다시 하기</span></div>
+      <div class="key"><kbd>↑ ↓ · Return</kbd><span>고르기 · 펼쳐서 고치기</span></div>
+      <div class="key"><kbd>Space · 1 2 3 0</kbd><span>완료 · 우선순위</span></div>
+      <div class="key"><kbd>⌘D · ⌘⌫</kbd><span>하루 미루기 · 지우기</span></div>
+      <div class="key"><kbd>⌘1 ⌘2 ⌘3 ⌘4</kbd><span>작게 · 세로 · 가로 · 크게</span></div>
+      <div class="key"><kbd>⌘F · ⌘,</kbd><span>검색 · 설정</span></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>할 일은 이 맥 안에만 저장되고 어떤 서버로도 보내지 않아요. 캘린더는 설정에서 켰을 때만 읽어요.</p>
+    <p>코드 <a href="https://github.com/khwee2000/desktodo/blob/main/LICENSE">MIT</a> · 글꼴 <a href="https://github.com/orioncactus/pretendard">Pretendard</a>(SIL OFL 1.1) · <a href="https://toss.im/tossface">토스페이스</a>(<a href="https://toss.im/tossface/copyright">저작권 안내</a>) · 토스·카카오와 관계없는 개인 프로젝트예요.</p>
+  </div>
+</footer>
+
+</body>
+</html>

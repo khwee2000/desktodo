@@ -1,0 +1,6 @@
+# 빌드 결과·시험 기록
+build/
+# 개인 데이터 백업(공개 저장소에 올리지 않는다)
+backup/
+*.unreadable-*.json
+.DS_Store

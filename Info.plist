@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.khwee2000.desktodo</string>
+	<key>CFBundleName</key>
+	<string>DeskTodo</string>
+	<key>CFBundleDisplayName</key>
+	<string>할 일</string>
+	<key>CFBundleExecutable</key>
+	<string>DeskTodo</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.2</string>
+	<key>CFBundleVersion</key>
+	<string>13</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ko</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>캘린더 일정을 할 일 옆에 함께 보여 줘요.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>캘린더 일정을 할 일 옆에 함께 보여 줘요.</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
