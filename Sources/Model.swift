@@ -254,7 +254,9 @@ final class TodoStore: ObservableObject {
         let todo = Todo(parsed: parsed)
         record("‘\(Self.short(parsed.title))’ 추가")
         update { items in items.append(todo) }
-        let place = todo.due.map { DueText.dayWithDate($0, now: Date()) + (todo.hasTime ? " " + DueText.time($0, minutes: todo.minutes) : "") } ?? "날짜 없음"
+        // 날짜·시간 덩어리 안에서는 줄을 바꾸지 않게(좁은 띠에서 "오후 / 3:00"으로 끊기지 않게)
+        let keep = { (text: String) in text.replacingOccurrences(of: " ", with: "\u{00A0}") }
+        let place = todo.due.map { keep(DueText.dayWithDate($0, now: Date())) + (todo.hasTime ? " " + keep(DueText.time($0, minutes: todo.minutes)) : "") } ?? "날짜 없음"
         show("추가했어요 · \(place)\(hidden ? " · 지금 검색에 가려져 있어요" : "")", emoji: "📋", undoable: true)
         return todo.id
     }

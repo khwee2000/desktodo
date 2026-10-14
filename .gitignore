@@ -4,3 +4,5 @@ build/
 backup/
 *.unreadable-*.json
 .DS_Store
+# 홍보 글 초안(공개 저장소에 올리지 않는다)
+marketing/

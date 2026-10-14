@@ -1,13 +1,21 @@
-# 할 일 (DeskTodo)
-
-맥 바탕화면에 늘 떠 있는 한국어 할 일·일정 위젯이에요. 적는 대로 날짜·시간·반복을 알아듣습니다.
-
-**[내려받기](https://github.com/khwee2000/desktodo/releases/latest)** · [소개 페이지](https://khwee2000.github.io/desktodo/) · macOS 15 이상 · Apple Silicon·Intel
-
-<p>
-  <img src="docs/images/tall.png" width="300" alt="세로 크기 위젯">
-  <img src="docs/images/typing.png" width="300" alt="적는 동안 알아들은 날짜·시간을 칩으로 보여 줌">
+<p align="center"><img src="docs/images/icon.png" width="96" alt=""></p>
+<h1 align="center">할 일 (DeskTodo)</h1>
+<p align="center"><b>말하듯 적으면, 일정이 돼요.</b><br>맥 바탕화면에 늘 떠 있는 한국어 할 일 위젯 · 무료 · 오픈 소스</p>
+<p align="center">
+  <a href="https://github.com/khwee2000/desktodo/releases/latest"><b>macOS용 무료로 받기</b></a> ·
+  <a href="https://khwee2000.github.io/desktodo/">소개 페이지</a> ·
+  macOS 15 이상 · Apple Silicon·Intel
 </p>
+<p align="center"><img src="docs/images/demo.gif" width="360" alt="'금요일 오후 3시 면접 !1 #취업'을 적자 날짜·시간·우선순위 칩이 뜨고, Enter로 내일 목록에 들어가는 모습"></p>
+
+## 왜 할 일인가요
+
+- **날짜를 고르지 마세요. 그냥 적으세요.** ‘금요일 오후 3시 면접’, ‘4시부터 5시까지’, ‘매주 월수금’처럼 말하듯 적으면 날짜·시간·반복·우선순위를 알아서 나눠 담아요. 띄어 쓰지 않아도 알아듣고, 입력칸 위에 무엇을 알아들었는지 먼저 보여 줘요.
+- **앱을 여는 걸 잊어도 바탕화면이 기억해요.** 다른 창 위에 조용히 떠 있다가 전체 화면 앱을 쓰면 알아서 뒤로 비켜요. 어떤 앱에서든 ⌃⌥T 한 번이면 바로 적어요.
+- **공고를 복사해서 붙이기만 하세요.** 채용 사이트, 노션 체크리스트, 표에서 복사한 글도 한 할 일로 정리해요. 여러 줄은 한 줄로 이어 담고, 원하면 줄마다 따로 넣어요.
+- **놓치면 안 되는 마감은 크게, 먼저.** 가장 급한 마감을 D-day로 고정하고, 6시간 안이면 남은 시간을 세요. 겹치는 일정은 적는 순간 알려 줘요.
+- **새벽 2시에 쓴 ‘내일’은 자고 일어난 오늘.** 아직 잠들지 않은 사람에게 내일은 해 뜬 뒤니까요.
+- **계정도 서버도 없어요.** 할 일은 이 맥 안에만 저장돼요. 지운 일은 30일 동안 다시 꺼낼 수 있어요.
 
 ## 적는 대로 알아들어요
 
