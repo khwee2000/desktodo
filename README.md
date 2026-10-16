@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/icon.png" width="96" alt=""></p>
-<h1 align="center">할 일 (DeskTodo)</h1>
-<p align="center"><b>말하듯 적으면, 일정이 돼요.</b><br>맥 바탕화면에 늘 떠 있는 한국어 할 일 위젯 · 무료 · 오픈 소스</p>
+<h1 align="center">마이챙김</h1>
+<p align="center"><b>말하듯 적으면, 일정이 돼요.</b><br>맥 바탕화면에 늘 떠 있는 한국어 할 일 위젯 · 무료 · 오픈 소스<br><sub>마음챙김처럼, 내 일을 챙기는 마이챙김 (저장소 이름은 DeskTodo)</sub></p>
 <p align="center">
   <a href="https://github.com/khwee2000/desktodo/releases/latest"><b>macOS용 무료로 받기</b></a> ·
   <a href="https://khwee2000.github.io/desktodo/">소개 페이지</a> ·
@@ -8,7 +8,7 @@
 </p>
 <p align="center"><img src="docs/images/demo.gif" width="360" alt="'금요일 오후 3시 면접 !1 #취업'을 적자 날짜·시간·우선순위 칩이 뜨고, Enter로 내일 목록에 들어가는 모습"></p>
 
-## 왜 할 일인가요
+## 왜 마이챙김인가요
 
 - **날짜를 고르지 마세요. 그냥 적으세요.** ‘금요일 오후 3시 면접’, ‘4시부터 5시까지’, ‘매주 월수금’처럼 말하듯 적으면 날짜·시간·반복·우선순위를 알아서 나눠 담아요. 띄어 쓰지 않아도 알아듣고, 입력칸 위에 무엇을 알아들었는지 먼저 보여 줘요.
 - **앱을 여는 걸 잊어도 바탕화면이 기억해요.** 다른 창 위에 조용히 떠 있다가 전체 화면 앱을 쓰면 알아서 뒤로 비켜요. 어떤 앱에서든 ⌃⌥T 한 번이면 바로 적어요.
@@ -49,10 +49,10 @@
 
 ## 설치
 
-1. [Releases](https://github.com/khwee2000/desktodo/releases/latest)에서 `DeskTodo-<버전>.zip`을 받아 압축을 풀고, `DeskTodo.app`을 '응용 프로그램' 폴더로 옮겨요.
+1. [Releases](https://github.com/khwee2000/desktodo/releases/latest)에서 `MyChaenggim-<버전>.zip`을 받아 압축을 풀고, 마이챙김 앱(`DeskTodo.app`)을 '응용 프로그램' 폴더로 옮겨요.
 2. 처음 열 때 macOS가 막아요(애플 개발자 공증을 받지 않은 앱이라서요).
    - 앱을 한 번 열어 경고 창을 닫고
-   - **시스템 설정 › 개인정보 보호 및 보안**으로 가서 아래쪽 "'DeskTodo'이(가) 차단되었습니다" 옆 **그래도 열기**를 누르고 암호를 넣어요.
+   - **시스템 설정 › 개인정보 보호 및 보안**으로 가서 아래쪽 "'마이챙김'이(가) 차단되었습니다" 옆 **그래도 열기**를 누르고 암호를 넣어요.
    - 또는 터미널에서: `xattr -dr com.apple.quarantine /Applications/DeskTodo.app`
 3. 위젯이 화면 오른쪽 위에 떠요. 메뉴 막대의 체크 목록 아이콘으로도 열 수 있어요.
 

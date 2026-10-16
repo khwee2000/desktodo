@@ -1,0 +1,3 @@
+/* Finder · 알림 · 로그인 항목에 보이는 이름 */
+CFBundleDisplayName = "마이챙김";
+CFBundleName = "마이챙김";

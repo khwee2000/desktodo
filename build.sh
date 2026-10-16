@@ -17,6 +17,8 @@ if [[ ! -f build/AppIcon.icns ]]; then
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
+# Finder · 알림에 보이는 이름(마이챙김). 파일 이름은 DeskTodo.app 그대로
+cp -R Resources/*.lproj "$APP/Contents/Resources/"
 
 codesign --force --sign - "$APP"
 

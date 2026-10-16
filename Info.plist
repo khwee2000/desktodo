@@ -7,7 +7,10 @@
 	<key>CFBundleName</key>
 	<string>DeskTodo</string>
 	<key>CFBundleDisplayName</key>
-	<string>할 일</string>
+	<!-- 파일 이름과 같아야 Finder가 ko/en.lproj의 이름(마이챙김)을 쓴다 -->
+	<string>DeskTodo</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>CFBundleExecutable</key>
 	<string>DeskTodo</string>
 	<key>CFBundleIconFile</key>
@@ -15,9 +18,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.2</string>
+	<string>2.3</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ko</string>
 	<key>LSMinimumSystemVersion</key>

@@ -282,7 +282,7 @@ final class Harness: NSObject, NSApplicationDelegate {
     }
 
     func capture() {
-        let target = scenario == "settings" ? NSApp.windows.first(where: { $0.title == "할 일 설정" }) : nil
+        let target = scenario == "settings" ? NSApp.windows.first(where: { $0.title == "마이챙김 설정" }) : nil
         guard let panel = target ?? NSApp.windows.first(where: { $0 is FloatingPanel }) else { exit(1) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         PanelController.shared.setUp()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: "할 일")
+        statusItem.button?.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: "마이챙김")
         statusItem.button?.imagePosition = .imageLeading
         let menu = NSMenu()
         menu.autoenablesItems = false

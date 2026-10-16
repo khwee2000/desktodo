@@ -30,7 +30,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "할 일 설정"
+            window.title = "마이챙김 설정"
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: .aqua)
