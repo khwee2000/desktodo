@@ -94,6 +94,82 @@ private struct Lossy<T: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
+/// 데이터를 어디에 두는지: 이 맥(기본) 또는 iCloud Drive(맥 여러 대에서 같이 쓰기)
+@MainActor
+enum DataLocation {
+    static let files = ["todos.json", "history.json", "trash.json", "templates.json"]
+
+    nonisolated static var localDir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DeskTodo", isDirectory: true)
+    }
+
+    static var cloudRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+    }
+
+    static var cloudDir: URL { cloudRoot.appendingPathComponent("마이챙김", isDirectory: true) }
+
+    /// iCloud Drive가 켜져 있는지
+    static var cloudAvailable: Bool { FileManager.default.fileExists(atPath: cloudRoot.path) }
+
+    static var usesCloud: Bool {
+        ProcessInfo.processInfo.environment["DESKTODO_DATA_DIR"] == nil
+            && UserDefaults.standard.bool(forKey: "iCloudDrive") && cloudAvailable
+    }
+
+    static var current: URL {
+        if let dir = ProcessInfo.processInfo.environment["DESKTODO_DATA_DIR"] { return URL(fileURLWithPath: dir, isDirectory: true) }
+        return usesCloud ? cloudDir : localDir
+    }
+
+    /// iCloud에만 있고 이 맥에 아직 안 내려온 파일(".todos.json.icloud")이면 받아 온다. 다 받으면 true.
+    static func ensureDownloaded(_ url: URL, timeout: TimeInterval = 15) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) { return true }
+        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+        guard fm.fileExists(atPath: placeholder.path) else { return true }  // 원래 없는 파일
+        try? fm.startDownloadingUbiquitousItem(at: url)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if fm.fileExists(atPath: url.path) { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return false
+    }
+
+    /// 켜기: 이 맥의 데이터를 iCloud 폴더로. 이미 있으면(다른 맥에서 먼저 켰으면) 할 일을 합친다.
+    static func moveToCloud() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: cloudDir, withIntermediateDirectories: true)
+        for name in files {
+            let local = localDir.appendingPathComponent(name), cloud = cloudDir.appendingPathComponent(name)
+            _ = ensureDownloaded(cloud)
+            guard fm.fileExists(atPath: local.path) else { continue }
+            if !fm.fileExists(atPath: cloud.path) {
+                try fm.copyItem(at: local, to: cloud)
+            } else if name == "todos.json" {
+                try TodoStore.mergeTodos(from: local, into: cloud)
+            }
+        }
+    }
+
+    /// 끄기: iCloud 폴더의 최신 데이터를 이 맥으로 가져온다(이 맥의 예전 파일은 백업에 남긴다).
+    static func moveToLocal() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: localDir, withIntermediateDirectories: true)
+        let keep = localDir.appendingPathComponent("Backups/before-icloud-off-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+        try fm.createDirectory(at: keep, withIntermediateDirectories: true)
+        for name in files {
+            let local = localDir.appendingPathComponent(name), cloud = cloudDir.appendingPathComponent(name)
+            guard ensureDownloaded(cloud), fm.fileExists(atPath: cloud.path) else { continue }
+            if fm.fileExists(atPath: local.path) { try? fm.moveItem(at: local, to: keep.appendingPathComponent(name)) }
+            try fm.copyItem(at: cloud, to: local)
+        }
+    }
+}
+
 @MainActor
 final class TodoStore: ObservableObject {
     @Published private(set) var items: [Todo] = []
@@ -114,10 +190,14 @@ final class TodoStore: ObservableObject {
 
     init() {
         // 시험용 앱은 DESKTODO_DATA_DIR로 따로 떨어진 폴더를 쓴다(실제 데이터와 섞이지 않게).
-        let dir = ProcessInfo.processInfo.environment["DESKTODO_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("DeskTodo", isDirectory: true)
+        // iCloud Drive를 쓰면 그 폴더, 아니면 이 맥(~/Library/Application Support/DeskTodo)
+        let dir = DataLocation.current
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if DataLocation.usesCloud {
+            // 아직 안 내려온 파일을 빈 목록으로 읽고 덮어쓰면 다른 맥의 할 일이 사라진다 → 다 받기 전엔 저장하지 않는다
+            let ready = DataLocation.files.allSatisfy { DataLocation.ensureDownloaded(dir.appendingPathComponent($0)) }
+            writable = ready
+        }
         fileURL = dir.appendingPathComponent("todos.json")
         historyURL = dir.appendingPathComponent("history.json")
         trashURL = dir.appendingPathComponent("trash.json")
@@ -128,6 +208,62 @@ final class TodoStore: ObservableObject {
         let oldest = Date().adding(days: -Self.trashDays)
         trash = (Self.load([TrashedTodo].self, from: trashURL) ?? []).filter { $0.removedAt >= oldest }
         templates = Self.load([TodoTemplate].self, from: templatesURL) ?? [.starter]
+        lastSeen = Self.modified(fileURL)
+        if !writable {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.show("iCloud에서 할 일을 아직 못 받아 왔어요 · 받을 때까지 저장을 멈춰요", emoji: "☁️")
+            }
+        }
+        if DataLocation.usesCloud { watchCloud() }
+    }
+
+    // MARK: iCloud Drive
+
+    /// 다 받아 오기 전엔 파일에 쓰지 않는다
+    private var writable = true
+    /// 마지막으로 읽거나 쓴 todos.json 수정 시각
+    private var lastSeen: Date?
+    private var cloudTimer: Timer?
+
+    private static func modified(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    /// 다른 맥에서 고친 내용을 3초마다 살펴 다시 읽는다.
+    private func watchCloud() {
+        let timer = Timer(timeInterval: 3, repeats: true) { _ in
+            MainActor.assumeIsolated { AppModel.shared.store.reloadIfChanged() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cloudTimer = timer
+    }
+
+    func reloadIfChanged() {
+        if !writable {
+            // 그사이 다 내려왔으면 그때부터 읽고 쓴다
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: fileURL)
+                return
+            }
+            writable = true
+        }
+        guard let date = Self.modified(fileURL), date != lastSeen else { return }
+        lastSeen = date
+        guard let fresh = Self.load([Todo].self, from: fileURL), fresh != items else { return }
+        withAnimation(.snappy(duration: 0.25)) { items = fresh }
+        if let trash = Self.load([TrashedTodo].self, from: trashURL) { self.trash = trash }
+    }
+
+    /// 두 맥의 할 일을 합친다. 같은 할 일(id)이면 iCloud 쪽을 남긴다.
+    static func mergeTodos(from local: URL, into cloud: URL) throws {
+        let mine = load([Todo].self, from: local) ?? []
+        let theirs = load([Todo].self, from: cloud) ?? []
+        let known = Set(theirs.map(\.id))
+        let merged = theirs + mine.filter { !known.contains($0.id) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(merged).write(to: cloud, options: .atomic)
     }
 
     /// 배열 파일을 하나씩 읽는다. 못 읽은 항목이 있으면 덮어쓰기 전에 원본을 "*.unreadable-날짜.json"으로 남긴다.
@@ -259,6 +395,11 @@ final class TodoStore: ObservableObject {
         let place = todo.due.map { keep(DueText.dayWithDate($0, now: Date())) + (todo.hasTime ? " " + keep(DueText.time($0, minutes: todo.minutes)) : "") } ?? "날짜 없음"
         show("추가했어요 · \(place)\(hidden ? " · 지금 검색에 가려져 있어요" : "")", emoji: "📋", undoable: true)
         return todo.id
+    }
+
+    /// 미리 알림(아이폰)에서 들어온 일. 되돌리기 기록·안내 띠 없이 조용히 넣는다.
+    func insertSynced(_ todo: Todo) {
+        update { items in items.append(todo) }
     }
 
     /// 여러 줄 붙여넣기·복사한 일정을 한 번에 넣는다. 되돌리기도 한 번에.
@@ -874,11 +1015,13 @@ final class TodoStore: ObservableObject {
     }
 
     private func write<T: Encodable>(_ value: T, to url: URL, pretty: Bool = true) {
+        guard writable else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = pretty ? [.prettyPrinted] : []
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(value) {
             try? data.write(to: url, options: .atomic)
+            if url == fileURL { lastSeen = Self.modified(url) }
         }
     }
 }
@@ -956,6 +1099,13 @@ private enum Pref {
     static func set(_ value: Any, _ key: String) {
         UserDefaults.standard.set(value, forKey: key)
     }
+}
+
+/// 쉴 때(마우스가 없고 입력하지 않을 때) 위젯 불투명도 단계
+struct OpacityLevel: Hashable {
+    let value: Double
+    var label: String { "\(Int((value * 100).rounded()))%" }
+    static let all = [1.0, 0.85, 0.7, 0.5].map(OpacityLevel.init)
 }
 
 /// 위젯 크기. 고르면 창 크기가 바뀌고, 배치는 창 크기를 보고 정한다(손으로 늘려도 같다).
@@ -1102,7 +1252,8 @@ final class AppModel: ObservableObject {
         didSet { Pref.set(theme.rawValue, "theme") }
     }
 
-    @Published var compact = Pref.bool("compact", false) {
+    /// 예전 '한 줄로 접기'. 지금은 '작게 숨기'가 대신해서 늘 펼친 채로 시작한다(예전에 접어 둔 사람도).
+    @Published var compact = false {
         didSet {
             Pref.set(compact, "compact")
             PanelController.shared.applyCompact()
@@ -1222,6 +1373,126 @@ final class AppModel: ObservableObject {
         didSet {
             Pref.set(fadeWhenIdle, "fadeWhenIdle")
             PanelController.shared.updateFade()
+        }
+    }
+
+    /// 쓰지 않을 때의 불투명도(0.3…1). 마우스를 올리거나 입력하는 동안은 늘 또렷하게.
+    @Published var idleOpacity = UserDefaults.standard.object(forKey: "idleOpacity") as? Double ?? 1 {
+        didSet {
+            Pref.set(idleOpacity, "idleOpacity")
+            PanelController.shared.updateFade()
+        }
+    }
+
+    /// 마우스가 떠나고 몇 초 뒤에 숨을지
+    @Published var collapseDelay = UserDefaults.standard.object(forKey: "collapseDelay") as? Double ?? 10 {
+        didSet {
+            Pref.set(collapseDelay, "collapseDelay")
+            PanelController.shared.scheduleAutoCollapse()
+        }
+    }
+
+    /// 숨은 카드에서 방금 끝낸 일(잠깐 '되돌리기'를 띄운다)
+    @Published var tuckedUndo: String? {
+        didSet { PanelController.shared.refreshTucked() }
+    }
+
+    /// 작은 네모로 숨어 있는지. 누르면 원래 크기로.
+    @Published var tucked = Pref.bool("tucked", false) {
+        didSet { Pref.set(tucked, "tucked") }
+    }
+
+    /// 안 쓸 때 작은 네모로 숨기고, 누르면 펼친다.
+    @Published var autoCollapse = Pref.bool("autoCollapse", false) {
+        didSet {
+            Pref.set(autoCollapse, "autoCollapse")
+            PanelController.shared.scheduleAutoCollapse()
+        }
+    }
+
+    /// −/+ : 숨기 → 작게 → 세로 → 가로 → 크게 순서로 한 단계씩.
+    func stepSize(_ delta: Int) {
+        let order = SizePreset.allCases
+        if tucked {
+            if delta > 0 { PanelController.shared.untuck() }
+            return
+        }
+        if compact {
+            if delta > 0 { compact = false } else { PanelController.shared.tuck() }
+            return
+        }
+        // 손으로 늘리거나 화면에 맞춰 줄었을 수 있으니 마지막에 고른 크기가 아니라 지금 창 크기로 센다
+        let index = order.firstIndex(of: PanelController.shared.currentPreset) ?? 1
+        let next = index + delta
+        if next < 0 {
+            // 가장 작은 다음은 작은 아이콘으로 숨기
+            PanelController.shared.tuck()
+            return
+        }
+        guard next < order.count else {
+            store.show("가장 큰 크기예요", emoji: "↔️")
+            return
+        }
+        sizePreset = order[next]
+    }
+
+    var canGrow: Bool { tucked || compact || PanelController.shared.currentPreset != SizePreset.allCases.last }
+    var canShrink: Bool { !tucked }
+
+    /// 앞에 있는지(바탕화면 모드가 아니면 앞)
+    var isInFront: Bool { pinMode != .desktop }
+
+    /// 뒤로 보내기 ↔ 앞으로 가져오기. 앞으로 가져올 땐 바탕화면 모드 전에 쓰던 방식으로.
+    func toggleFront() {
+        if pinMode == .desktop {
+            pinMode = PinMode(rawValue: UserDefaults.standard.string(forKey: "frontPinMode") ?? "") ?? .auto
+            PanelController.shared.reveal()
+        } else {
+            Pref.set(pinMode.rawValue, "frontPinMode")
+            pinMode = .desktop
+            PanelController.shared.sendBack()
+        }
+    }
+
+    /// 저장 위치 바꾸기: 데이터를 옮기고(합치고) 앱을 다시 켠다.
+    func switchStorage(toCloud: Bool) {
+        guard toCloud != DataLocation.usesCloud else { return }
+        let alert = NSAlert()
+        alert.messageText = toCloud ? "iCloud Drive에 저장할까요?" : "이 맥에만 저장할까요?"
+        alert.informativeText = toCloud
+            ? "할 일을 ‘iCloud Drive/마이챙김’ 폴더로 옮기고 앱을 다시 켜요. 다른 맥에서 먼저 켰다면 두 쪽 할 일을 합쳐요."
+            : "iCloud의 최신 할 일을 이 맥으로 가져오고 앱을 다시 켜요. iCloud 폴더의 파일은 지우지 않아요."
+        alert.addButton(withTitle: toCloud ? "옮기기" : "가져오기")
+        alert.addButton(withTitle: "취소")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            if toCloud { try DataLocation.moveToCloud() } else { try DataLocation.moveToLocal() }
+        } catch {
+            let fail = NSAlert()
+            fail.messageText = "옮기지 못했어요"
+            fail.informativeText = error.localizedDescription
+            fail.runModal()
+            return
+        }
+        UserDefaults.standard.set(toCloud, forKey: "iCloudDrive")
+        Self.relaunch()
+    }
+
+    static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        try? task.run()
+        NSApp.terminate(nil)
+    }
+
+    /// 미리 알림 앱과 연동(아이폰에서 보고 완료하고 적기)
+    @Published var remindersSync = Pref.bool("remindersSync", false) {
+        didSet {
+            Pref.set(remindersSync, "remindersSync")
+            if remindersSync { RemindersSync.shared.enable() }
         }
     }
 

@@ -27,6 +27,10 @@
 	<string>15.0</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>캘린더 일정을 할 일 옆에 함께 보여 줘요.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>할 일을 미리 알림 앱과 맞춰 아이폰에서도 보고 완료할 수 있게 해요.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>할 일을 미리 알림 앱과 맞춰 아이폰에서도 보고 완료할 수 있게 해요.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>캘린더 일정을 할 일 옆에 함께 보여 줘요.</string>
 	<key>LSUIElement</key>

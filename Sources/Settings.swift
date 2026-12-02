@@ -82,11 +82,6 @@ struct SettingsView: View {
                     .padding(.top, 8)
 
                 section("화면") {
-                    SegmentRow(title: "테마", selection: $model.theme,
-                               options: ThemeKind.allCases.map { ($0, $0.label) })
-                    SegmentRow(title: "크기", selection: $model.sizePreset,
-                               options: SizePreset.allCases.map { ($0, $0.label) },
-                               caption: "창 가장자리를 끌어도 돼요. 넓으면 2단, 작으면 요약만 보여요.")
                     SegmentRow(title: "위치", selection: $model.pinMode,
                                options: [(.auto, "자동"), (.floating, "항상 위"), (.desktop, "바탕화면")],
                                caption: model.pinMode.caption)
@@ -96,7 +91,18 @@ struct SettingsView: View {
                     ToggleRow(title: "주간 달력", isOn: $model.showWeek)
                     ToggleRow(title: "캘린더 일정 함께 보기", isOn: $model.showCalendar,
                               caption: calendarCaption)
+                    SegmentRow(title: "쉴 때 불투명도",
+                               selection: Binding(get: { OpacityLevel.all.min { abs($0.value - model.idleOpacity) < abs($1.value - model.idleOpacity) } ?? OpacityLevel.all[0] },
+                                                  set: { model.idleOpacity = $0.value }),
+                               options: OpacityLevel.all.map { ($0, $0.label) },
+                               caption: "마우스를 올리거나 적는 동안은 늘 또렷해요.")
                     ToggleRow(title: "마우스를 올릴 때만 선명하게", isOn: $model.fadeWhenIdle)
+                    ToggleRow(title: "안 쓸 때 작게 숨기기", isOn: $model.autoCollapse,
+                              caption: "오늘 할 일 개수만 보이는 작은 네모가 돼요. 누르면 다시 펼쳐져요.")
+                    SegmentRow(title: "숨기까지", selection: $model.collapseDelay,
+                               options: [(5.0, "5초"), (10.0, "10초"), (30.0, "30초"), (60.0, "1분")])
+                        .disabled(!model.autoCollapse)
+                        .opacity(model.autoCollapse ? 1 : 0.45)
                     ToggleRow(title: "메뉴 막대에 남은 개수", isOn: $model.menuBarCount)
                 }
 
@@ -117,6 +123,14 @@ struct SettingsView: View {
                 }
 
                 section("자동으로") {
+                    ToggleRow(title: "iCloud Drive에 저장 (맥 여러 대)",
+                              isOn: Binding(get: { DataLocation.usesCloud }, set: { AppModel.shared.switchStorage(toCloud: $0) }),
+                              caption: DataLocation.cloudAvailable
+                                ? "‘iCloud Drive/마이챙김’ 폴더에 저장해요. 같은 Apple ID의 다른 맥에서도 켜면 같은 할 일을 봐요. 두 맥에서 동시에 고치면 나중 것이 남아요."
+                                : "이 맥에서 iCloud Drive가 꺼져 있어요. 시스템 설정 › Apple ID › iCloud에서 켜 주세요.")
+                        .disabled(!DataLocation.cloudAvailable && !DataLocation.usesCloud)
+                    ToggleRow(title: "미리 알림과 연동 (아이폰)", isOn: $model.remindersSync,
+                              caption: "미리 알림의 ‘마이챙김’ 목록과 맞춰요. 아이폰에서 완료하거나 새로 적으면 여기에도 들어와요.")
                     ToggleRow(title: "날짜 있는 일은 캘린더 앱에도 등록", isOn: $model.calendarSync,
                               caption: "‘할 일’ 캘린더에 들어가요. iCloud면 아이폰에도 보여요.")
                     ToggleRow(title: "복사한 글에서 일정 찾기", isOn: $model.clipboardFind,

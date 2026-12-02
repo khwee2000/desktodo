@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Alerts.shared.start()
         CalendarFeed.shared.update()
         CalendarSync.shared.sync()
+        RemindersSync.shared.start()
         ClipboardWatcher.shared.start()
         Backup.run(fileURL: model.store.fileURL)
 
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { _ in
                 Alerts.shared.update()
                 CalendarSync.shared.syncSoon()
+                RemindersSync.shared.syncSoon()
             }
             .store(in: &subscriptions)
 

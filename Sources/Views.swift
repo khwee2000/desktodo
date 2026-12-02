@@ -6,6 +6,16 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        if model.tucked {
+            TuckedView()
+                .environment(\.palette, model.theme.palette)
+                .ignoresSafeArea()
+        } else {
+            layout
+        }
+    }
+
+    private var layout: some View {
         GeometryReader { geo in
             // 접어 두면 늘 한 줄. 그 밖에는 창 크기를 보고 작게 · 세로 · 가로(2단)
             switch model.compact ? WidgetLayout.tall : WidgetLayout.of(geo.size) {
@@ -175,7 +185,7 @@ struct HeaderView: View {
                         .help("오늘 남은 일")
                 }
                 if !model.compact {
-                    ViewModeMenu()
+                    WindowControls()
                     IconButton("magnifyingglass", size: 13, label: "검색 ⌘F") {
                         model.searching ? model.closeSearch() : model.openSearch()
                     }
@@ -184,9 +194,9 @@ struct HeaderView: View {
             }
             .contentShape(Rectangle())
             .gesture(WindowDragGesture())
-            // 접힌 줄은 한 번 눌러 펼치고, 펼친 머리는 두 번 눌러 접는다
-            .onTapGesture(count: model.compact ? 1 : 2) { model.compact.toggle() }
-            .help(model.compact ? "눌러서 펼치기" : "")
+            // 머리를 두 번 누르면 작게 숨긴다
+            .onTapGesture(count: 2) { PanelController.shared.tuck() }
+            .help("두 번 눌러 작게 숨기기")
 
             // 휴지통을 볼 때는 목록 자리를 넓게
             if !model.compact && (extrasAlways || (!model.showTrash && !model.showStats)) {
@@ -408,7 +418,8 @@ struct CalendarStrip: View {
 
         VStack(spacing: 8) {
             HStack(spacing: 4) {
-                Text(monthTitle(anchor, today: today))
+                // 주간: 이번 주면 오늘의 달, 다른 주면 그 주 목요일의 달(주에 더 많이 걸친 달)
+                Text(monthTitle(month ? anchor : (offset == 0 ? today : anchor.adding(days: 3)), today: today))
                     .font(.pd(14, .bold))
                     .foregroundStyle(Grey.g800)
                 if offset != 0 || (model.selectedDay != nil && model.selectedDay != today) {
@@ -691,50 +702,25 @@ struct SettingsMenu: View {
         }
         if store.undoLabel != nil || !store.redoStack.isEmpty { list.append(.divider) }
 
-        list.append(.page(MenuPage(title: "템플릿에서 추가", emoji: "📋", detail: store.templates.isEmpty ? nil : "\(store.templates.count)") {
-            var page: [MenuEntry] = store.templates.map { template in
-                .item(MenuItem(title: template.title, emoji: "📋",
-                               subtitle: template.subtasks.isEmpty ? nil : "하위 \(template.subtasks.count)개") {
-                    model.ensureListVisible()
-                    let id = store.add(template: template, on: model.selectedDay)
-                    model.titleFocusID = id
-                    withAnimation(.snappy(duration: 0.2)) {
-                        model.expandedID = id
-                        model.cursorID = id  // 목록 아래쪽에 생겨도 그 자리로 스크롤
-                    }
-                })
-            }
-            page.append(.note("할 일을 오른쪽 클릭해 ‘템플릿으로 저장’으로 만들어요."))
-            if !store.templates.isEmpty {
-                page.append(.header("템플릿 지우기"))
-                page += store.templates.map { template in
-                    .item(MenuItem(title: template.title, icon: "minus.circle", destructive: true) { store.removeTemplate(template.id) })
-                }
-            }
-            return page
-        }))
-        list.append(.page(MenuPage(title: "복사·내보내기", emoji: "📤") {
-            [
-                .item(MenuItem(title: "오늘 할 일 복사", emoji: "☀️") { store.copyToday() }),
-                .item(MenuItem(title: "이번 주 일정 복사", emoji: "🗓️") { store.copyWeek() }),
-                .item(MenuItem(title: "Markdown으로 저장", emoji: "📝", subtitle: "다운로드 폴더") { store.exportMarkdown() }),
-            ]
-        }))
-        list.append(.item(MenuItem(title: "기록 보기", emoji: "📊") {
-            model.ensureListVisible()
-            withAnimation(.snappy(duration: 0.2)) { model.showStats = true }
-        }))
+        list.append(.item(MenuItem(title: model.isInFront ? "뒤로 보내기" : "앞으로 가져오기",
+                                   emoji: model.isInFront ? "⬇️" : "⬆️",
+                                   subtitle: model.isInFront ? "바탕화면에 붙여 두기" : "다른 창 위에 띄우기") { model.toggleFront() }))
+        list.append(.item(MenuItem(title: "지금 작게 숨기기", emoji: "🫥", subtitle: "누르면 다시 펼쳐져요") { PanelController.shared.tuck() }))
+        list.append(.divider)
+
         list.append(.item(MenuItem(title: "최근 삭제한 항목", emoji: "🗑️", detail: store.trash.isEmpty ? nil : "\(store.trash.count)") {
             model.ensureListVisible()
             withAnimation(.snappy(duration: 0.2)) { model.showTrash = true }
         }))
         list.append(.divider)
-        list.append(.chips("크기", SizePreset.allCases.map { preset in
-            MenuChip(label: preset.label, on: model.sizePreset == preset && !model.compact) { model.sizePreset = preset }
-        } + [MenuChip(label: "한 줄", on: model.compact) { model.compact.toggle() }]))
+        list.append(.chips("쉴 때 불투명도", OpacityLevel.all.map { level in
+            MenuChip(label: level.label, on: abs(model.idleOpacity - level.value) < 0.01) { model.idleOpacity = level.value }
+        }))
+        list.append(.item(MenuItem(title: "안 쓸 때 작게 숨기기", emoji: "⏱️",
+                                   subtitle: model.collapseDelay >= 60 ? "마우스가 떠나고 1분 뒤" : "마우스가 떠나고 \(Int(model.collapseDelay))초 뒤", checked: model.autoCollapse) { model.autoCollapse.toggle() }))
         list.append(.divider)
         list.append(.item(MenuItem(title: "설정", emoji: "⚙️", detail: "⌘,") { SettingsController.shared.show() }))
-        list.append(.item(MenuItem(title: "숨기기", emoji: "🙈", detail: "⌃⌥D") { PanelController.shared.hideWithHint() }))
+        list.append(.item(MenuItem(title: "완전히 감추기", emoji: "🙈", detail: "⌃⌥D") { PanelController.shared.hideWithHint() }))
         list.append(.item(MenuItem(title: "종료", icon: "power") { NSApp.terminate(nil) }))
         return list
     }
@@ -985,36 +971,13 @@ struct EmptyStateView: View {
         VStack(spacing: 8) {
             switch kind {
             case .welcome:
-                Emoji("✍️", size: 44)
-                Text("이렇게 적으면 날짜까지 알아서 정리돼요")
-                    .font(.pd(14, .bold))
+                Emoji("🌿", size: 40)
+                Text("아직 할 일이 없어요")
+                    .font(.pd(15, .bold))
                     .foregroundStyle(Grey.g800)
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach([("💼", "내일 오후 3시 면접 준비 #취업"), ("📮", "금요일까지 서류 제출 !1"), ("🗓️", "매주 월요일 주간 회고")], id: \.1) { example in
-                        Button {
-                            NotificationCenter.default.post(name: .insertIntoAddField, object: nil, userInfo: ["text": example.1, "replace": true])
-                        } label: {
-                            HStack(spacing: 8) {
-                                Emoji(example.0, size: 13)
-                                Text(example.1)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("눌러서 입력칸에 넣기")
-                    }
-                }
-                .font(.pd(13, .medium))
-                .foregroundStyle(Grey.g700)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Grey.g100))
-                .padding(.top, 6)
-                Text("예시를 누르면 입력칸에 들어가요 · 어디서든 ⌃⌥T")
-                    .font(.pd(12, .medium))
-                    .foregroundStyle(Grey.g400)
-                    .padding(.top, 4)
+                Text("아래에 말하듯 적거나, 어디서든 ⌃⌥T")
+                    .font(.pd(13, .medium))
+                    .foregroundStyle(Grey.g500)
             case .allDone:
                 Emoji("🎉", size: 44)
                 Text("남은 할 일이 없어요")
@@ -1560,6 +1523,327 @@ struct ToastView: View {
             .padding(.top, 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+// MARK: - 작게 숨기
+
+/// 안 쓸 때의 작은 네모: 오늘 남은 개수만. 누르면 펼치고, 끌면 옮긴다.
+struct TuckedView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var store: TodoStore
+    @EnvironmentObject private var clock: Clock
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    /// 숨을 때 카드가 위에서 떨어져 쌓이는 연출
+    @State private var landed = false
+    /// 밀어서 완료하는 중인 카드와 민 거리
+    @State private var swipeID: UUID?
+    @State private var swipeX: CGFloat = 0
+
+    static let cardWidth: CGFloat = 232
+    static let cardHeight: CGFloat = 54
+    static let gap: CGFloat = 6
+    static let peek: CGFloat = 6
+    static let maxShown = 3
+
+    /// 카드로 보일 할 일: 오늘(지난 일 포함) → 다가오는 일 → 날짜 없는 일
+    static func items(_ store: TodoStore, now: Date) -> [Todo] {
+        let today = store.ordered(store.dueByToday(now: now))
+        let upcoming = store.ordered(store.pending.filter { ($0.dueDay ?? .distantPast) > now.dayStart })
+        let undated = store.ordered(store.pending.filter { $0.dueDay == nil })
+        return today + upcoming + undated
+    }
+
+    var body: some View {
+        let items = Self.items(store, now: clock.now)
+        VStack(spacing: 0) {
+            if items.isEmpty {
+                icon
+            } else {
+                stack(items)
+            }
+            undoPill
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            landed = false
+            DispatchQueue.main.async { landed = true }
+        }
+        .onChange(of: items.map(\.id)) { _, _ in
+            PanelController.shared.refreshTucked()
+        }
+        .onHover { inside in
+            hovering = inside
+            PanelController.shared.setTuckedHover(inside)
+        }
+    }
+
+    // MARK: 방금 끝낸 일 되돌리기
+
+    @ViewBuilder private var undoPill: some View {
+        if let done = model.tuckedUndo {
+            Button {
+                withAnimation(motion(.spring(response: 0.4, dampingFraction: 0.75))) { store.undo() }
+                model.tuckedUndo = nil
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: 0x15C47E))
+                    Text(done).lineLimit(1).foregroundStyle(Grey.g700)
+                    Text("되돌리기").foregroundStyle(palette.strong)
+                }
+                .font(.pd(11.5, .semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
+                .frame(maxWidth: TuckedView.cardWidth)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    // MARK: 할 일이 없을 때: 앱 아이콘
+
+    private var icon: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: 64, height: 64)
+            .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 6 : 3, y: 2)
+            .scaleEffect(hovering ? 1.06 : (landed ? 1 : 0.8))
+            .opacity(landed ? 1 : 0)
+            .animation(motion(.spring(response: 0.35, dampingFraction: 0.62)), value: landed)
+            .animation(motion(.snappy(duration: 0.15)), value: hovering)
+            .frame(width: 76, height: 76)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .onTapGesture { PanelController.shared.untuck() }
+            .help("할 일이 없어요 · 눌러서 펼치기")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("마이챙김, 할 일 없음. 눌러서 펼치기")
+    }
+
+    // MARK: 알림처럼 쌓인 카드
+
+    private func stack(_ items: [Todo]) -> some View {
+        let shown = Array(items.prefix(Self.maxShown))
+        let more = items.count - shown.count
+        return VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                ForEach(Array(shown.enumerated()).reversed(), id: \.element.id) { index, todo in
+                    card(todo, index: index)
+                        .offset(y: offsetY(index))
+                        .scaleEffect(x: hovering ? 1 : 1 - 0.06 * CGFloat(index), y: 1, anchor: .top)
+                        .opacity(hovering || index == 0 ? 1 : (landed ? 1 - 0.3 * Double(index) : 0))
+                        .zIndex(Double(-index))
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .top).combined(with: .opacity),
+                            removal: .move(edge: .trailing).combined(with: .opacity)
+                        ))
+                        .animation(motion(.spring(response: 0.42, dampingFraction: 0.72).delay(landed ? 0 : 0.06 * Double(index))), value: landed)
+                }
+            }
+            .frame(height: stackHeight(shown.count), alignment: .top)
+            .animation(motion(.spring(response: 0.36, dampingFraction: 0.78)), value: hovering)
+            .animation(motion(.spring(response: 0.4, dampingFraction: 0.75)), value: shown.map(\.id))
+
+            if model.tuckedUndo == nil && hovering && more > 0 {
+                Text("\(more)개 더 · 눌러서 모두 보기")
+                    .font(.pd(11, .semibold))
+                    .foregroundStyle(Grey.g500)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.white.opacity(0.9)))
+                    .padding(.top, 6)
+                    .transition(.opacity)
+                    .onTapGesture { PanelController.shared.untuck() }
+            }
+        }
+        .padding(.top, 8)
+        .padding(.horizontal, 8)
+    }
+
+    /// 접혀 있으면 아래로 살짝씩 비켜 쌓이고, 마우스를 올리면 한 장씩 펼쳐진다
+    private func offsetY(_ index: Int) -> CGFloat {
+        if !landed { return -12 }
+        return hovering ? CGFloat(index) * (Self.cardHeight + Self.gap) : CGFloat(index) * Self.peek
+    }
+
+    private func stackHeight(_ count: Int) -> CGFloat {
+        hovering
+            ? CGFloat(count) * Self.cardHeight + CGFloat(max(count - 1, 0)) * Self.gap
+            : Self.cardHeight + CGFloat(max(count - 1, 0)) * Self.peek
+    }
+
+    private func card(_ todo: Todo, index: Int) -> some View {
+        let sub = subtitle(todo)
+        let swiping = swipeID == todo.id
+        return HStack(spacing: 10) {
+            // 완료 동그라미
+            Button { complete(todo.id) } label: {
+                ZStack {
+                    Circle().stroke(todo.priority == .none ? Grey.g300 : todo.priority.color, lineWidth: 1.8)
+                    if swiping && swipeX > 40 {
+                        Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(palette.accent)
+                    }
+                }
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("완료")
+            .opacity(index == 0 || hovering ? 1 : 0)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(todo.title)
+                    .font(.pd(13.5, .semibold))
+                    .foregroundStyle(Grey.g900)
+                    .lineLimit(1)
+                if let sub {
+                    Text(sub.text)
+                        .font(.pd(11.5, .medium))
+                        .foregroundStyle(sub.urgent ? Grey.red : Grey.g500)
+                        .lineLimit(1)
+                }
+            }
+            .opacity(index == 0 || hovering ? 1 : 0)
+            Spacer(minLength: 0)
+            if index == 0 && !hovering, let total = Optional(Self.items(store, now: clock.now).count), total > 1 {
+                Text("+\(total - 1)")
+                    .font(.pd(11, .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.strong)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(palette.soft))
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(width: Self.cardWidth, height: Self.cardHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.white.opacity(0.96))
+                .overlay(alignment: .leading) {
+                    // 우선순위 색 띠
+                    if todo.priority != .none {
+                        Capsule().fill(todo.priority.color).frame(width: 3, height: 22).padding(.leading, 4)
+                    }
+                }
+                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+        )
+        // 밀면 아래에 초록 '완료'가 비친다
+        .background(alignment: .leading) {
+            if swiping && swipeX > 0 {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(hex: 0x15C47E).opacity(min(Double(swipeX) / 80, 1)))
+                    .overlay(alignment: .leading) {
+                        Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).padding(.leading, 14)
+                    }
+            }
+        }
+        .offset(x: swiping ? swipeX : 0)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    swipeID = todo.id
+                    swipeX = max(0, value.translation.width)
+                }
+                .onEnded { value in
+                    if swipeID == todo.id && value.translation.width > 70 {
+                        complete(todo.id)
+                    } else {
+                        withAnimation(motion(.spring(response: 0.3, dampingFraction: 0.7))) { swipeX = 0 }
+                    }
+                }
+        )
+        .onTapGesture { open(todo.id) }
+        .help(todo.title + (sub.map { " · " + $0.text } ?? "") + " · 눌러서 열기 · 오른쪽으로 밀면 완료")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(todo.title + (sub.map { ", " + $0.text } ?? ""))
+        .accessibilityAction(named: "완료") { complete(todo.id) }
+    }
+
+    /// 남은 시간 · 날짜. 지났으면 빨갛게.
+    private func subtitle(_ todo: Todo) -> (text: String, urgent: Bool)? {
+        guard let due = todo.due else { return nil }
+        let now = clock.now
+        if todo.hasTime {
+            if due < now { return ("\(DueText.short(due, now: now)) \(DueText.time(due)) · 지남", true) }
+            if let left = DueText.remaining(due, now: now) { return ("\(DueText.time(due)) · \(left.text)", left.urgent) }
+            return ("\(DueText.short(due, now: now)) \(DueText.time(due))", false)
+        }
+        if due.dayStart < now.dayStart { return ("\(DueText.short(due, now: now)) · 지남", true) }
+        return (DueText.short(due, now: now), false)
+    }
+
+    private func complete(_ id: UUID) {
+        NSCursor.arrow.set()
+        let title = store.items.first { $0.id == id }?.title ?? ""
+        withAnimation(motion(.spring(response: 0.4, dampingFraction: 0.8))) {
+            swipeX = 0
+            swipeID = nil
+            store.toggle(id)
+            AppModel.shared.tuckedUndo = "‘\(title.count > 10 ? String(title.prefix(10)) + "…" : title)’ 완료"
+        }
+        let marker = AppModel.shared.tuckedUndo
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            if AppModel.shared.tuckedUndo == marker {
+                withAnimation(motion(.easeOut(duration: 0.2))) { AppModel.shared.tuckedUndo = nil }
+            }
+        }
+    }
+
+    private func open(_ id: UUID) {
+        NSCursor.arrow.set()
+        PanelController.shared.untuck()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            withAnimation(.snappy(duration: 0.2)) { AppModel.shared.cursorID = id }
+        }
+    }
+
+    /// '동작 줄이기'를 켠 사람에게는 움직임 없이 바로
+    private func motion(_ animation: Animation) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+}
+
+// MARK: - 창 조작
+
+/// 머리 오른쪽의 크기 − + (뒤로 보내기는 ⋯ 메뉴에)
+struct WindowControls: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            stepButton("minus", enabled: model.canShrink, label: "작게 ⌘−") { model.stepSize(-1) }
+            stepButton("plus", enabled: model.canGrow, label: "크게 ⌘+") { model.stepSize(1) }
+        }
+        .padding(.horizontal, 2)
+        .background(Capsule().fill(Grey.g100))
+        .fixedSize()
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("위젯 크기")
+    }
+
+    private func stepButton(_ symbol: String, enabled: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(enabled ? Grey.g600 : Grey.g300)
+        .disabled(!enabled)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
