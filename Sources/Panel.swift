@@ -370,7 +370,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     var window: NSPanel? { panel }
 
     func updateFade() {
-        guard let panel else { return }
+        guard let panel, !transitioning else { return }
         let model = AppModel.shared
         // 마우스를 올리거나 입력하는 동안은 늘 또렷하게. 쉬는 동안만 정한 불투명도로.
         let active = hovering || panel.isKeyWindow
@@ -418,22 +418,35 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 숨은 창 크기: 할 일이 없으면 아이콘만, 있으면 카드 더미(마우스를 올리면 펼친 만큼)
     private var tuckHover = false
     var tuckedSize: NSSize {
+        let icon = NSSize(width: TuckedView.iconSize, height: TuckedView.iconSize)
         let count = TuckedView.items(AppModel.shared.store, now: Date()).count
-        let undo: CGFloat = AppModel.shared.tuckedUndo == nil ? 0 : 34
-        if count == 0 { return NSSize(width: undo > 0 ? TuckedView.cardWidth + 16 : 76, height: 76 + undo) }
+        guard tuckHover, count > 0 else { return icon }
         let shown = min(count, TuckedView.maxShown)
-        let pad: CGFloat = 8 + 14  // 위 여백 + 그림자 자리
-        let footer: CGFloat = tuckHover && count > shown && undo == 0 ? 28 : 0  // 'n개 더'
-        let cards = tuckHover
-            ? CGFloat(shown) * TuckedView.cardHeight + CGFloat(shown - 1) * TuckedView.gap
-            : TuckedView.cardHeight + CGFloat(shown - 1) * TuckedView.peek
-        return NSSize(width: TuckedView.cardWidth + 16, height: cards + pad + footer + undo)
+        let undo = AppModel.shared.tuckedUndo != nil
+        let footer: CGFloat = undo ? 34 : (count > shown ? 28 : 0)
+        let cards = CGFloat(shown) * TuckedView.cardHeight + CGFloat(shown - 1) * TuckedView.gap
+        return NSSize(width: TuckedView.cardWidth + 16, height: 8 + cards + footer + 14)
+    }
+
+    /// 숨은 창이 화면 오른쪽에 붙어 있는지(펼친 카드를 그쪽에 맞춘다)
+    var tuckedOnRight: Bool {
+        guard let panel else { return true }
+        let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        return panel.frame.midX >= screen.midX
     }
 
     func setTuckedHover(_ inside: Bool) {
         guard AppModel.shared.tucked, inside != tuckHover else { return }
         tuckHover = inside
-        refreshTucked()
+        if inside {
+            refreshTucked()  // 펼칠 자리를 먼저 만들고 카드가 그 안으로 펼쳐진다
+        } else {
+            // 카드가 다 접힌 뒤에 줄인다(먼저 줄이면 접히는 카드가 잘린다)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
+                guard let self, !self.tuckHover else { return }
+                self.refreshTucked()
+            }
+        }
     }
 
     /// 숨은 창을 지금 내용에 맞는 크기로. 윗변과 화면 쪽 모서리를 붙잡는다.
@@ -484,10 +497,56 @@ final class PanelController: NSObject, NSWindowDelegate {
         frame.size = size
         if panel.isKeyWindow { releaseFocus() }
         AppModel.shared.returnToSmall = false
-        AppModel.shared.tucked = true
-        applyTuckedChrome()
-        applySizeLimits()
-        panel.setFrame(frame, display: true, animate: true)
+        crossfade(out: 0.22, in: 0.28) { [self] in
+            AppModel.shared.tucked = true
+            applyTuckedChrome()
+            applySizeLimits()
+            panel.setFrame(frame, display: true, animate: false)
+        }
+    }
+
+    // MARK: 부드럽게 바꾸기
+
+    /// 바꾸는 동안엔 흐리게 하기(updateFade)가 끼어들지 않게
+    private var transitioning = false
+
+    private var targetAlpha: CGFloat {
+        guard let panel else { return 1 }
+        let model = AppModel.shared
+        let active = hovering || panel.isKeyWindow
+        let idle = min(max(model.idleOpacity, 0.3), 1)
+        return active ? 1 : (model.fadeWhenIdle ? min(0.3, idle) : idle)
+    }
+
+    /// 스르륵 사라진 뒤 바꾸고 다시 나타난다(창 크기가 바뀌며 내용이 덜컥 다시 그려지는 걸 감춘다).
+    /// '동작 줄이기'를 켰으면 바로 바꾼다.
+    private func crossfade(out: TimeInterval, in fadeIn: TimeInterval, _ swap: @escaping () -> Void) {
+        guard let panel else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Sandbox.active {
+            swap()
+            updateFade()
+            return
+        }
+        transitioning = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = out
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                swap()
+                // 내용이 새로 그려질 틈을 한 번 주고 나타난다
+                DispatchQueue.main.async {
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = fadeIn
+                        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        panel.animator().alphaValue = self.targetAlpha
+                    }, completionHandler: {
+                        MainActor.assumeIsolated { self.transitioning = false }
+                    })
+                }
+            }
+        })
     }
 
     /// 숨은 동안은 창 배경·그림자 없이 아이콘만(흰 네모 테두리가 바탕화면에 남지 않게)
@@ -520,18 +579,22 @@ final class PanelController: NSObject, NSWindowDelegate {
         frame.origin.y = small.maxY - frame.height
         frame.origin.x = min(max(frame.origin.x, screen.minX), screen.maxX - frame.width)
         frame.origin.y = min(max(frame.origin.y, screen.minY), screen.maxY - frame.height)
-        AppModel.shared.tucked = false
-        applyTuckedChrome()
-        applySizeLimits()
-        panel.setFrame(frame, display: true, animate: true)
-        keepOnScreen(animate: true)
+        crossfade(out: 0.14, in: 0.26) { [self] in
+            AppModel.shared.tucked = false
+            applyTuckedChrome()
+            applySizeLimits()
+            panel.setFrame(frame, display: true, animate: false)
+            keepOnScreen(animate: false)
+        }
         explainTuckOnce()
         scheduleAutoCollapse()
     }
 
-    /// 쓰는 중이면 접지 않는다: 마우스가 위에 있거나, 입력 중이거나, 메뉴가 열려 있거나, 적던 글이 있으면.
+    /// 쓰는 중이면 접지 않는다: 마우스가 위에 있거나, 글을 적는 중이거나(커서가 입력칸에), 메뉴가 열려 있거나, 적던 글이 있으면.
+    /// 눌러서 펼치기만 했을 때(창이 앞에 왔을 뿐)는 마우스가 떠나면 접는다.
     private func idleBlocked(_ panel: NSPanel) -> Bool {
-        hovering || panel.isKeyWindow || !(panel.childWindows ?? []).isEmpty || !AppModel.shared.draft.isEmpty
+        let typing = panel.isKeyWindow && (panel.firstResponder is NSTextView || panel.firstResponder is NSTextField)
+        return hovering || typing || !(panel.childWindows ?? []).isEmpty || !AppModel.shared.draft.isEmpty
     }
 
     // MARK: 입력

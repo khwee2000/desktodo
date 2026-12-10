@@ -11,7 +11,11 @@ struct TodoRow: View {
     @State private var hovering = false
     /// 체크한 뒤 완료 묶음으로 내려가기 전, 잠깐 체크된 채로 보여 준다.
     @State private var checking = false
+    @State private var rippling = false
+    @State private var ripple: CGFloat = 0
     @State private var editingTitle = false
+    /// 방금 추가한 줄은 잠깐 반짝인다
+    @State private var flash = false
 
     private var expanded: Bool { model.expandedID == todo.id && !todo.done }
 
@@ -21,6 +25,14 @@ struct TodoRow: View {
                 CheckCircle(done: todo.done || checking, priority: todo.priority)
                     .scaleEffect(checking ? 1.18 : 1)
                     .animation(.spring(response: 0.25, dampingFraction: 0.45), value: checking)
+                    // 끝내는 순간 동그라미에서 물결이 한 번 퍼진다
+                    .background {
+                        Circle()
+                            .stroke(palette.accent, lineWidth: 2)
+                            .frame(width: 20, height: 20)
+                            .scaleEffect(1 + 1.3 * ripple)
+                            .opacity(rippling ? 0.7 * (1 - ripple) : 0)
+                    }
                     .onTapGesture(perform: complete)
                     .help(todo.done ? "완료 취소" : todo.priority == .none ? "눌러서 완료" : "우선순위 \(todo.priority.label) · 눌러서 완료")
                     .accessibilityLabel(todo.done ? "완료 취소" : todo.priority == .none ? "완료하기" : "우선순위 \(todo.priority.label), 완료하기")
@@ -42,7 +54,7 @@ struct TodoRow: View {
                 if hovering && !expanded && !checking && !todo.done {
                     HoverActions(todo: todo, onEdit: edit)
                         .offset(x: 4, y: -5)
-                        .transition(.opacity)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
                 }
             }
 
@@ -55,9 +67,23 @@ struct TodoRow: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 10)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(background))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(palette.accent.opacity(flash ? 0.14 : 0))
+                .allowsHitTesting(false)
+        }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
+        .onAppear { if model.scrollTarget == todo.id { flashOnce() } }
+        .onChange(of: model.scrollTarget) { _, id in if id == todo.id { flashOnce() } }
         .itemProvider { NSItemProvider(object: todo.id.uuidString as NSString) }
+    }
+
+    private func flashOnce() {
+        withAnimation(.easeOut(duration: 0.15)) { flash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(.easeInOut(duration: 0.7)) { flash = false }
+        }
     }
 
     /// 펼치고 제목 칸에 커서를 둔다(커서는 글 끝에)
@@ -127,10 +153,14 @@ struct TodoRow: View {
             return
         }
         guard !checking else { return }
+        ripple = 0
+        rippling = true
         checking = true
+        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.55)) { ripple = 1 } }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             withAnimation(.snappy(duration: 0.3)) { store.toggle(todo.id) }
+            rippling = false
             checking = false
         }
     }
@@ -701,9 +731,11 @@ struct CheckCircle: View {
         ZStack {
             if done {
                 Circle().fill(palette.accent)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
                 Image(systemName: "checkmark")
                     .font(.system(size: 9.5, weight: .heavy))
                     .foregroundStyle(palette.onAccent)
+                    .transition(.scale(scale: 0.2).combined(with: .opacity))
             } else {
                 Circle().strokeBorder(priority == .none ? Grey.g300 : priority.color, lineWidth: 2)
                 if priority != .none {
@@ -714,5 +746,6 @@ struct CheckCircle: View {
         .frame(width: 20, height: 20)
         .padding(.top, 0.5)
         .contentShape(Circle())
+        .animation(.spring(response: 0.3, dampingFraction: 0.55), value: done)
     }
 }

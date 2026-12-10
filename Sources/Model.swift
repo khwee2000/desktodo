@@ -1385,7 +1385,7 @@ final class AppModel: ObservableObject {
     }
 
     /// 마우스가 떠나고 몇 초 뒤에 숨을지
-    @Published var collapseDelay = UserDefaults.standard.object(forKey: "collapseDelay") as? Double ?? 10 {
+    @Published var collapseDelay = UserDefaults.standard.object(forKey: "collapseDelay") as? Double ?? 2 {
         didSet {
             Pref.set(collapseDelay, "collapseDelay")
             PanelController.shared.scheduleAutoCollapse()

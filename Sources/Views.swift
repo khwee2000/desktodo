@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 펼칠 때 살짝 작은 데서 제자리로 커지며 나타난다
+    @State private var settled = true
 
     var body: some View {
         if model.tucked {
@@ -12,6 +15,14 @@ struct ContentView: View {
                 .ignoresSafeArea()
         } else {
             layout
+                .scaleEffect(settled ? 1 : 0.96, anchor: .top)
+                .onAppear {
+                    guard !reduceMotion else { return }
+                    settled = false
+                    DispatchQueue.main.async {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { settled = true }
+                    }
+                }
         }
     }
 
@@ -1536,8 +1547,10 @@ struct TuckedView: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
-    /// 숨을 때 카드가 위에서 떨어져 쌓이는 연출
+    /// 숨을 때 아이콘이 톡 내려앉는 연출
     @State private var landed = false
+    /// 숫자가 바뀌면 배지가 통 튄다
+    @State private var bump = false
     /// 밀어서 완료하는 중인 카드와 민 거리
     @State private var swipeID: UUID?
     @State private var swipeX: CGFloat = 0
@@ -1545,8 +1558,8 @@ struct TuckedView: View {
     static let cardWidth: CGFloat = 232
     static let cardHeight: CGFloat = 54
     static let gap: CGFloat = 6
-    static let peek: CGFloat = 6
     static let maxShown = 3
+    static let iconSize: CGFloat = 76
 
     /// 카드로 보일 할 일: 오늘(지난 일 포함) → 다가오는 일 → 날짜 없는 일
     static func items(_ store: TodoStore, now: Date) -> [Todo] {
@@ -1558,131 +1571,132 @@ struct TuckedView: View {
 
     var body: some View {
         let items = Self.items(store, now: clock.now)
-        VStack(spacing: 0) {
-            if items.isEmpty {
-                icon
+        let today = store.dueByToday(now: clock.now).count
+        let open = hovering && !items.isEmpty
+        let right = PanelController.shared.tuckedOnRight
+
+        ZStack(alignment: right ? .topTrailing : .topLeading) {
+            if open {
+                cards(items)
+                    .transition(.opacity)
             } else {
-                stack(items)
+                icon(badge: today)
+                    .transition(.scale(scale: 0.85, anchor: right ? .topTrailing : .topLeading).combined(with: .opacity))
             }
-            undoPill
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: right ? .topTrailing : .topLeading)
+        .animation(motion(.spring(response: 0.34, dampingFraction: 0.82)), value: open)
         .onAppear {
             landed = false
             DispatchQueue.main.async { landed = true }
         }
-        .onChange(of: items.map(\.id)) { _, _ in
-            PanelController.shared.refreshTucked()
+        .onChange(of: items.map(\.id)) { _, _ in PanelController.shared.refreshTucked() }
+        .onChange(of: today) { _, _ in
+            bump = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { bump = false }
         }
         .onHover { inside in
             hovering = inside
             PanelController.shared.setTuckedHover(inside)
+            if !inside { model.tuckedUndo = nil }
         }
     }
 
-    // MARK: 방금 끝낸 일 되돌리기
+    // MARK: 평소: 아이콘 + 오늘 할 일 수 배지
 
-    @ViewBuilder private var undoPill: some View {
-        if let done = model.tuckedUndo {
-            Button {
-                withAnimation(motion(.spring(response: 0.4, dampingFraction: 0.75))) { store.undo() }
-                model.tuckedUndo = nil
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: 0x15C47E))
-                    Text(done).lineLimit(1).foregroundStyle(Grey.g700)
-                    Text("되돌리기").foregroundStyle(palette.strong)
-                }
-                .font(.pd(11.5, .semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
-                .frame(maxWidth: TuckedView.cardWidth)
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 8)
-            .transition(.move(edge: .top).combined(with: .opacity))
-        }
-    }
-
-    // MARK: 할 일이 없을 때: 앱 아이콘
-
-    private var icon: some View {
+    private func icon(badge: Int) -> some View {
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
             .frame(width: 64, height: 64)
-            .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 6 : 3, y: 2)
-            .scaleEffect(hovering ? 1.06 : (landed ? 1 : 0.8))
-            .opacity(landed ? 1 : 0)
-            .animation(motion(.spring(response: 0.35, dampingFraction: 0.62)), value: landed)
-            .animation(motion(.snappy(duration: 0.15)), value: hovering)
-            .frame(width: 76, height: 76)
-            .contentShape(Rectangle())
-            .gesture(WindowDragGesture())
-            .onTapGesture { PanelController.shared.untuck() }
-            .help("할 일이 없어요 · 눌러서 펼치기")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("마이챙김, 할 일 없음. 눌러서 펼치기")
-    }
-
-    // MARK: 알림처럼 쌓인 카드
-
-    private func stack(_ items: [Todo]) -> some View {
-        let shown = Array(items.prefix(Self.maxShown))
-        let more = items.count - shown.count
-        return VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                ForEach(Array(shown.enumerated()).reversed(), id: \.element.id) { index, todo in
-                    card(todo, index: index)
-                        .offset(y: offsetY(index))
-                        .scaleEffect(x: hovering ? 1 : 1 - 0.06 * CGFloat(index), y: 1, anchor: .top)
-                        .opacity(hovering || index == 0 ? 1 : (landed ? 1 - 0.3 * Double(index) : 0))
-                        .zIndex(Double(-index))
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .top).combined(with: .opacity),
-                            removal: .move(edge: .trailing).combined(with: .opacity)
-                        ))
-                        .animation(motion(.spring(response: 0.42, dampingFraction: 0.72).delay(landed ? 0 : 0.06 * Double(index))), value: landed)
+            .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
+            .overlay(alignment: .topTrailing) {
+                if badge > 0 {
+                    Text(badge > 99 ? "99+" : "\(badge)")
+                        .font(.pd(12, .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(badge)))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5.5)
+                        .frame(minWidth: 21, minHeight: 21)
+                        .background(Capsule().fill(Color(hex: 0xF04452)).shadow(color: .black.opacity(0.18), radius: 2, y: 1))
+                        .overlay(Capsule().stroke(.white, lineWidth: 1.5))
+                        .scaleEffect(bump ? 1.3 : 1)
+                        .offset(x: 5, y: -5)
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                        .animation(motion(.spring(response: 0.25, dampingFraction: 0.45)), value: bump)
                 }
             }
-            .frame(height: stackHeight(shown.count), alignment: .top)
-            .animation(motion(.spring(response: 0.36, dampingFraction: 0.78)), value: hovering)
-            .animation(motion(.spring(response: 0.4, dampingFraction: 0.75)), value: shown.map(\.id))
+            .animation(motion(.spring(response: 0.3, dampingFraction: 0.6)), value: badge)
+            .scaleEffect(landed ? 1 : 0.8)
+            .opacity(landed ? 1 : 0)
+            .animation(motion(.spring(response: 0.35, dampingFraction: 0.62)), value: landed)
+            .frame(width: Self.iconSize, height: Self.iconSize)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .onTapGesture {
+                NSCursor.arrow.set()
+                PanelController.shared.untuck()
+            }
+            .help(badge > 0 ? "오늘 할 일 \(badge)개 · 마우스를 올려 보기 · 눌러서 펼치기" : "마이챙김 · 눌러서 펼치기")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(badge > 0 ? "마이챙김, 오늘 할 일 \(badge)개. 눌러서 펼치기" : "마이챙김. 눌러서 펼치기")
+    }
 
-            if model.tuckedUndo == nil && hovering && more > 0 {
+    // MARK: 마우스를 올리면: 알림처럼 펼쳐지는 카드
+
+    private func cards(_ items: [Todo]) -> some View {
+        let shown = Array(items.prefix(Self.maxShown))
+        let more = items.count - shown.count
+        return VStack(spacing: Self.gap) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, todo in
+                card(todo)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .top).combined(with: .opacity),
+                        removal: .move(edge: .trailing).combined(with: .opacity)
+                    ))
+                    .modifier(DropIn(index: index, reduceMotion: reduceMotion))
+            }
+            if let done = model.tuckedUndo {
+                undoPill(done)
+            } else if more > 0 {
                 Text("\(more)개 더 · 눌러서 모두 보기")
                     .font(.pd(11, .semibold))
                     .foregroundStyle(Grey.g500)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(.white.opacity(0.9)))
-                    .padding(.top, 6)
-                    .transition(.opacity)
+                    .background(Capsule().fill(.white.opacity(0.92)))
                     .onTapGesture { PanelController.shared.untuck() }
             }
         }
+        .animation(motion(.spring(response: 0.4, dampingFraction: 0.78)), value: shown.map(\.id))
         .padding(.top, 8)
         .padding(.horizontal, 8)
     }
 
-    /// 접혀 있으면 아래로 살짝씩 비켜 쌓이고, 마우스를 올리면 한 장씩 펼쳐진다
-    private func offsetY(_ index: Int) -> CGFloat {
-        if !landed { return -12 }
-        return hovering ? CGFloat(index) * (Self.cardHeight + Self.gap) : CGFloat(index) * Self.peek
+    private func undoPill(_ done: String) -> some View {
+        Button {
+            withAnimation(motion(.spring(response: 0.4, dampingFraction: 0.75))) { store.undo() }
+            model.tuckedUndo = nil
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: 0x15C47E))
+                Text(done).lineLimit(1).foregroundStyle(Grey.g700)
+                Text("되돌리기").foregroundStyle(palette.strong)
+            }
+            .font(.pd(11.5, .semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(.white).shadow(color: .black.opacity(0.12), radius: 4, y: 1))
+        }
+        .buttonStyle(PressableStyle())
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
-    private func stackHeight(_ count: Int) -> CGFloat {
-        hovering
-            ? CGFloat(count) * Self.cardHeight + CGFloat(max(count - 1, 0)) * Self.gap
-            : Self.cardHeight + CGFloat(max(count - 1, 0)) * Self.peek
-    }
-
-    private func card(_ todo: Todo, index: Int) -> some View {
+    private func card(_ todo: Todo) -> some View {
         let sub = subtitle(todo)
         let swiping = swipeID == todo.id
         return HStack(spacing: 10) {
-            // 완료 동그라미
             Button { complete(todo.id) } label: {
                 ZStack {
                     Circle().stroke(todo.priority == .none ? Grey.g300 : todo.priority.color, lineWidth: 1.8)
@@ -1693,9 +1707,8 @@ struct TuckedView: View {
                 .frame(width: 18, height: 18)
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
             .help("완료")
-            .opacity(index == 0 || hovering ? 1 : 0)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(todo.title)
@@ -1709,33 +1722,20 @@ struct TuckedView: View {
                         .lineLimit(1)
                 }
             }
-            .opacity(index == 0 || hovering ? 1 : 0)
             Spacer(minLength: 0)
-            if index == 0 && !hovering, let total = Optional(Self.items(store, now: clock.now).count), total > 1 {
-                Text("+\(total - 1)")
-                    .font(.pd(11, .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.strong)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(palette.soft))
-                    .transition(.opacity)
-            }
         }
         .padding(.horizontal, 12)
         .frame(width: Self.cardWidth, height: Self.cardHeight)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.white.opacity(0.96))
+                .fill(.white.opacity(0.97))
                 .overlay(alignment: .leading) {
-                    // 우선순위 색 띠
                     if todo.priority != .none {
                         Capsule().fill(todo.priority.color).frame(width: 3, height: 22).padding(.leading, 4)
                     }
                 }
                 .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
         )
-        // 밀면 아래에 초록 '완료'가 비친다
         .background(alignment: .leading) {
             if swiping && swipeX > 0 {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1789,9 +1789,9 @@ struct TuckedView: View {
             swipeX = 0
             swipeID = nil
             store.toggle(id)
-            AppModel.shared.tuckedUndo = "‘\(title.count > 10 ? String(title.prefix(10)) + "…" : title)’ 완료"
+            model.tuckedUndo = "‘\(title.count > 10 ? String(title.prefix(10)) + "…" : title)’ 완료"
         }
-        let marker = AppModel.shared.tuckedUndo
+        let marker = model.tuckedUndo
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             if AppModel.shared.tuckedUndo == marker {
                 withAnimation(motion(.easeOut(duration: 0.2))) { AppModel.shared.tuckedUndo = nil }
@@ -1802,7 +1802,7 @@ struct TuckedView: View {
     private func open(_ id: UUID) {
         NSCursor.arrow.set()
         PanelController.shared.untuck()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             withAnimation(.snappy(duration: 0.2)) { AppModel.shared.cursorID = id }
         }
     }
@@ -1810,6 +1810,23 @@ struct TuckedView: View {
     /// '동작 줄이기'를 켠 사람에게는 움직임 없이 바로
     private func motion(_ animation: Animation) -> Animation? {
         reduceMotion ? nil : animation
+    }
+}
+
+/// 카드가 위에서 차례로 떨어지며 펼쳐진다(알림이 쌓이듯)
+private struct DropIn: ViewModifier {
+    let index: Int
+    let reduceMotion: Bool
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: shown || reduceMotion ? 0 : -CGFloat(index + 1) * 14)
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.74).delay(0.05 * Double(index))) { shown = true }
+            }
     }
 }
 
@@ -1839,7 +1856,7 @@ struct WindowControls: View {
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .foregroundStyle(enabled ? Grey.g600 : Grey.g300)
         .disabled(!enabled)
         .help(label)
@@ -1848,6 +1865,18 @@ struct WindowControls: View {
 }
 
 // MARK: - 작은 부품
+
+/// 누르면 톡 들어갔다 나온다(마이크로 애니메이션)
+struct PressableStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.55), value: configuration.isPressed)
+    }
+}
 
 struct IconButton: View {
     let symbol: String
@@ -1872,7 +1901,7 @@ struct IconButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
         .foregroundStyle(tint ?? Grey.g500)
         .help(label ?? "")
         .accessibilityLabel(label ?? symbol)

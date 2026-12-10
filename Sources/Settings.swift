@@ -100,7 +100,7 @@ struct SettingsView: View {
                     ToggleRow(title: "안 쓸 때 작게 숨기기", isOn: $model.autoCollapse,
                               caption: "오늘 할 일 개수만 보이는 작은 네모가 돼요. 누르면 다시 펼쳐져요.")
                     SegmentRow(title: "숨기까지", selection: $model.collapseDelay,
-                               options: [(5.0, "5초"), (10.0, "10초"), (30.0, "30초"), (60.0, "1분")])
+                               options: [(2.0, "2초"), (5.0, "5초"), (10.0, "10초"), (30.0, "30초")])
                         .disabled(!model.autoCollapse)
                         .opacity(model.autoCollapse ? 1 : 0.45)
                     ToggleRow(title: "메뉴 막대에 남은 개수", isOn: $model.menuBarCount)
