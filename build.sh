@@ -11,8 +11,18 @@ swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
   -o "$APP/Contents/MacOS/DeskTodo" Sources/*.swift
 cp Info.plist "$APP/Contents/Info.plist"
 
-if [[ ! -f build/AppIcon.icns ]]; then
-  swift Scripts/make_icon.swift build/AppIcon.iconset
+# 아이콘: Resources/AppIcon.png(1024×1024)가 있으면 그걸로, 없으면 코드로 그린다
+if [[ ! -f build/AppIcon.icns || ( -f Resources/AppIcon.png && Resources/AppIcon.png -nt build/AppIcon.icns ) ]]; then
+  rm -rf build/AppIcon.iconset
+  if [[ -f Resources/AppIcon.png ]]; then
+    mkdir -p build/AppIcon.iconset
+    for s in 16 32 128 256 512; do
+      sips -z $s $s Resources/AppIcon.png --out build/AppIcon.iconset/icon_${s}x${s}.png >/dev/null
+      sips -z $((s*2)) $((s*2)) Resources/AppIcon.png --out build/AppIcon.iconset/icon_${s}x${s}@2x.png >/dev/null
+    done
+  else
+    swift Scripts/make_icon.swift build/AppIcon.iconset
+  fi
   iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

@@ -59,6 +59,7 @@ final class HoverBackdrop: NSView {
 final class PanelController: NSObject, NSWindowDelegate {
     static let shared = PanelController()
     private var panel: FloatingPanel!
+    private var backdrop: HoverBackdrop?
     private var keyMonitor: Any?
     private var raised = false
     private var hovering = Sandbox.active
@@ -94,9 +95,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
 
         let backdrop = HoverBackdrop()
+        self.backdrop = backdrop
         backdrop.onHover = { [weak self] inside in
             self?.hovering = inside
             self?.updateFade()
+            self?.scheduleAutoCollapse()
         }
 
         let root = ContentView()
@@ -121,8 +124,27 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrameOrigin(NSPoint(x: screen.maxX - size.width - 24, y: screen.maxY - size.height - 24))
         }
         panel.setFrameAutosaveName(frameName)
+        if model.tucked {
+            // 숨은 채로 꺼졌으면 작은 네모 그대로
+            var frame = panel.frame
+            let size = tuckedSize
+            frame.origin.x += frame.width - size.width
+            frame.origin.y += frame.height - size.height
+            frame.size = size
+            panel.setFrame(frame, display: false)
+        }
+        // 작은 네모 크기로 저장돼 있는데 숨김 상태가 아니면(숨은 채 설정이 바뀐 경우) 숨기 전 크기로
+        if !model.tucked && panel.frame.height < 200 && panel.frame.width < 260 {
+            let from = NSRectFromString(UserDefaults.standard.string(forKey: "tuckedFrom") ?? "")
+            var frame = panel.frame
+            let size = from.width >= 100 ? from.size : model.sizePreset.size
+            frame.origin.x = frame.maxX - size.width
+            frame.origin.y = frame.maxY - size.height
+            frame.size = size
+            panel.setFrame(frame, display: false)
+        }
         // 접어 둔 채로 켜면 높이도 접는다.
-        if model.compact && panel.frame.height > compactHeight + 1 {
+        if !model.tucked && model.compact && panel.frame.height > compactHeight + 1 {
             var frame = panel.frame
             UserDefaults.standard.set(frame.height, forKey: "expandedHeight")
             frame.origin.y += frame.height - compactHeight
@@ -130,14 +152,14 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrame(frame, display: false)
         }
         // '작게'인데 잠깐 펼친 채로 꺼졌으면(입력하다 끈 경우) 켤 때 작게로 돌아간다.
-        if !model.compact && model.sizePreset == .small && WidgetLayout.of(panel.frame.size) != .small {
+        if !model.tucked && !model.compact && model.sizePreset == .small && WidgetLayout.of(panel.frame.size) != .small {
             var frame = panel.frame
             frame.origin.y += frame.height - SizePreset.small.size.height
             frame.size = SizePreset.small.size
             panel.setFrame(frame, display: false)
         }
         // 접은 채로 저장된 크기가 남아 있으면 펼친 높이로 되돌린다('작게'는 원래 낮으니 그대로).
-        if !model.compact && model.sizePreset != .small && panel.frame.height < 300 {
+        if !model.tucked && !model.compact && model.sizePreset != .small && panel.frame.height < 300 {
             var frame = panel.frame
             let height = max(UserDefaults.standard.double(forKey: "expandedHeight"), 320)
             frame.origin.y -= height - frame.height
@@ -145,9 +167,19 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrame(frame, display: false)
         }
 
+        keepOnScreen(animate: false)
+        // 모니터를 빼거나 해상도를 바꾸면 화면 안으로 다시 들인다
+        spaceObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepOnScreen(animate: true) }
+        })
+
+        applyTuckedChrome()
         applyLevel()
         watchFullScreen()
         updateFade()
+        scheduleAutoCollapse()
         panel.orderFrontRegardless()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -253,8 +285,12 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: 접어두기
 
-    private func applySizeLimits() {
-        if AppModel.shared.compact {
+    private func applySizeLimits(_ override: NSSize? = nil) {
+        if AppModel.shared.tucked {
+            let size = override ?? tuckedSize
+            panel.minSize = size
+            panel.maxSize = size
+        } else if AppModel.shared.compact {
             panel.minSize = NSSize(width: 260, height: compactHeight)
             panel.maxSize = NSSize(width: 2000, height: compactHeight)
         } else {
@@ -270,10 +306,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         return AppModel.shared.compact ? .tall : WidgetLayout.of(panel.frame.size)
     }
 
+    /// 지금 창 크기에 가장 가까운 크기 단계
+    var currentPreset: SizePreset {
+        guard let panel else { return AppModel.shared.sizePreset }
+        switch currentLayout {
+        case .small: return .small
+        case .tall: return .tall
+        case .wide: return panel.frame.width >= 740 && panel.frame.height >= 700 ? .large : .wide
+        }
+    }
+
     /// 크기 바꾸기: 위젯이 놓인 화면 모서리(가까운 쪽)를 붙잡고 바꾼다. 왼쪽 아래에 두었으면 왼쪽 아래 기준.
     /// 화면보다 크면 화면에 맞게 줄인다(작은 노트북 화면에서 '크게'가 입력칸을 밀어내지 않게).
     func apply(_ preset: SizePreset) {
         guard let panel else { return }
+        if AppModel.shared.tucked {
+            AppModel.shared.tucked = false
+            applyTuckedChrome()
+            applySizeLimits()
+        }
         if AppModel.shared.compact { AppModel.shared.compact = false }
         var frame = panel.frame
         let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
@@ -292,6 +343,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 위쪽 가장자리는 그대로 두고 높이만 접었다 편다.
     func applyCompact() {
         guard let panel else { return }
+        if AppModel.shared.tucked { untuck() }
         var frame = panel.frame
         let target: CGFloat
         if AppModel.shared.compact {
@@ -304,6 +356,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         frame.size.height = target
         applySizeLimits()
         panel.setFrame(frame, display: true, animate: true)
+        scheduleAutoCollapse()
     }
 
     // MARK: 흐리게
@@ -317,17 +370,237 @@ final class PanelController: NSObject, NSWindowDelegate {
     var window: NSPanel? { panel }
 
     func updateFade() {
-        guard let panel else { return }
-        let dim = AppModel.shared.fadeWhenIdle && !hovering && !panel.isKeyWindow
+        guard let panel, !transitioning else { return }
+        let model = AppModel.shared
+        // 마우스를 올리거나 입력하는 동안은 늘 또렷하게. 쉬는 동안만 정한 불투명도로.
+        let active = hovering || panel.isKeyWindow
+        let idle = min(max(model.idleOpacity, 0.3), 1)
+        let alpha = active ? 1 : (model.fadeWhenIdle ? min(0.3, idle) : idle)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
-            panel.animator().alphaValue = dim ? 0.3 : 1
+            panel.animator().alphaValue = alpha
         }
+    }
+
+    // MARK: 뒤로 보내기
+
+    /// 바탕화면 높이로 내리고 키보드를 원래 앱으로 돌려준다.
+    func sendBack() {
+        guard let panel else { return }
+        raised = false
+        if panel.isKeyWindow { releaseFocus() }
+        applyLevel()
+        updateFade()
+    }
+
+    // MARK: 안 쓸 때 접기
+
+    private var collapseTimer: Timer?
+    private var collapseDelay: TimeInterval { AppModel.shared.collapseDelay }
+
+    /// 마우스가 떠나고 입력도 하지 않으면 잠시 뒤 한 줄로 접는다. 다시 누르면 펼쳐진다.
+    func scheduleAutoCollapse() {
+        collapseTimer?.invalidate()
+        collapseTimer = nil
+        guard let panel, AppModel.shared.autoCollapse, !AppModel.shared.tucked, !idleBlocked(panel) else { return }
+        let timer = Timer(timeInterval: collapseDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, AppModel.shared.autoCollapse,
+                      !AppModel.shared.tucked, !self.idleBlocked(panel) else { return }
+                AppModel.shared.returnToSmall = false
+                self.tuck()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        collapseTimer = timer
+    }
+
+    /// 숨은 창 크기: 할 일이 없으면 아이콘만, 있으면 카드 더미(마우스를 올리면 펼친 만큼)
+    private var tuckHover = false
+    var tuckedSize: NSSize {
+        let icon = NSSize(width: TuckedView.iconSize, height: TuckedView.iconSize)
+        let count = TuckedView.items(AppModel.shared.store, now: Date()).count
+        guard tuckHover, count > 0 else { return icon }
+        let shown = min(count, TuckedView.maxShown)
+        let undo = AppModel.shared.tuckedUndo != nil
+        let footer: CGFloat = undo ? 34 : (count > shown ? 28 : 0)
+        let cards = CGFloat(shown) * TuckedView.cardHeight + CGFloat(shown - 1) * TuckedView.gap
+        return NSSize(width: TuckedView.cardWidth + 16, height: TuckedView.handleHeight + cards + footer + 14)
+    }
+
+    /// 숨은 창이 화면 오른쪽에 붙어 있는지(펼친 카드를 그쪽에 맞춘다)
+    var tuckedOnRight: Bool {
+        guard let panel else { return true }
+        let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        return panel.frame.midX >= screen.midX
+    }
+
+    func setTuckedHover(_ inside: Bool) {
+        guard AppModel.shared.tucked, inside != tuckHover else { return }
+        tuckHover = inside
+        if inside {
+            refreshTucked()  // 펼칠 자리를 먼저 만들고 카드가 그 안으로 펼쳐진다
+        } else {
+            // 카드가 다 접힌 뒤에 줄인다(먼저 줄이면 접히는 카드가 잘린다)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { [weak self] in
+                guard let self, !self.tuckHover else { return }
+                self.refreshTucked()
+            }
+        }
+    }
+
+    /// 숨은 창을 지금 내용에 맞는 크기로. 윗변과 화면 쪽 모서리를 붙잡는다.
+    func refreshTucked() {
+        guard let panel, AppModel.shared.tucked else { return }
+        let size = tuckedSize
+        var frame = panel.frame
+        guard frame.size != size else { return }
+        let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
+        if frame.midX >= screen.midX { frame.origin.x = frame.maxX - size.width }
+        frame.origin.y = frame.maxY - size.height
+        frame.size = size
+        applySizeLimits(size)
+        panel.setFrame(frame, display: true, animate: false)
+    }
+
+    /// 창이 화면 밖으로 삐져나가 있으면(저장된 위치가 다른 모니터 기준이었거나, 화면보다 크면) 안으로 들인다.
+    func keepOnScreen(animate: Bool) {
+        guard let panel else { return }
+        var frame = panel.frame
+        let screens = NSScreen.screens
+        let best = screens.max { a, b in
+            let ia = a.visibleFrame.intersection(frame), ib = b.visibleFrame.intersection(frame)
+            return ia.width * ia.height < ib.width * ib.height
+        }
+        guard let screen = (best ?? NSScreen.main)?.visibleFrame else { return }
+        let margin: CGFloat = 8
+        frame.size.width = min(frame.width, screen.width - margin * 2)
+        frame.size.height = min(frame.height, screen.height - margin * 2)
+        frame.origin.x = min(max(frame.origin.x, screen.minX + margin), screen.maxX - margin - frame.width)
+        frame.origin.y = min(max(frame.origin.y, screen.minY + margin), screen.maxY - margin - frame.height)
+        guard frame != panel.frame else { return }
+        panel.setFrame(frame, display: true, animate: animate)
+    }
+
+    /// 작은 네모로 숨기기: 지금 크기를 기억해 두고, 가까운 화면 모서리 쪽으로 줄인다.
+    func tuck() {
+        guard let panel, !AppModel.shared.tucked else { return }
+        collapseTimer?.invalidate()
+        let from = panel.frame
+        UserDefaults.standard.set(NSStringFromRect(from), forKey: "tuckedFrom")
+        let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? from
+        tuckHover = false
+        let size = tuckedSize
+        var frame = from
+        frame.origin.x = from.midX >= screen.midX ? from.maxX - size.width : from.minX
+        frame.origin.y = from.maxY - size.height  // 윗변을 붙잡고(머리가 있던 자리에 남는다)
+        frame.size = size
+        if panel.isKeyWindow { releaseFocus() }
+        AppModel.shared.returnToSmall = false
+        crossfade(out: 0.22, in: 0.28) { [self] in
+            AppModel.shared.tucked = true
+            applyTuckedChrome()
+            applySizeLimits()
+            panel.setFrame(frame, display: true, animate: false)
+        }
+    }
+
+    // MARK: 부드럽게 바꾸기
+
+    /// 바꾸는 동안엔 흐리게 하기(updateFade)가 끼어들지 않게
+    private var transitioning = false
+
+    private var targetAlpha: CGFloat {
+        guard let panel else { return 1 }
+        let model = AppModel.shared
+        let active = hovering || panel.isKeyWindow
+        let idle = min(max(model.idleOpacity, 0.3), 1)
+        return active ? 1 : (model.fadeWhenIdle ? min(0.3, idle) : idle)
+    }
+
+    /// 스르륵 사라진 뒤 바꾸고 다시 나타난다(창 크기가 바뀌며 내용이 덜컥 다시 그려지는 걸 감춘다).
+    /// '동작 줄이기'를 켰으면 바로 바꾼다.
+    private func crossfade(out: TimeInterval, in fadeIn: TimeInterval, _ swap: @escaping () -> Void) {
+        guard let panel else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Sandbox.active {
+            swap()
+            updateFade()
+            return
+        }
+        transitioning = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = out
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                swap()
+                // 내용이 새로 그려질 틈을 한 번 주고 나타난다
+                DispatchQueue.main.async {
+                    NSAnimationContext.runAnimationGroup({ context in
+                        context.duration = fadeIn
+                        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        panel.animator().alphaValue = self.targetAlpha
+                    }, completionHandler: {
+                        MainActor.assumeIsolated { self.transitioning = false }
+                    })
+                }
+            }
+        })
+    }
+
+    /// 숨은 동안은 창 배경·그림자 없이 아이콘만(흰 네모 테두리가 바탕화면에 남지 않게)
+    private func applyTuckedChrome() {
+        let tucked = AppModel.shared.tucked
+        backdrop?.layer?.backgroundColor = tucked ? NSColor.clear.cgColor : NSColor.white.cgColor
+        panel?.hasShadow = !tucked
+        panel?.invalidateShadow()
+    }
+
+    /// 처음 펼칠 때 한 번만: 왜 작아졌는지, 어디서 끄는지
+    private func explainTuckOnce() {
+        let key = "didExplainTuck"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            AppModel.shared.store.show("안 쓸 때는 작게 숨어요 · ⋯ 메뉴에서 끌 수 있어요", emoji: "🫥")
+        }
+    }
+
+    /// 다시 펼치기: 숨기 전 크기로. 작은 네모를 옮겼으면 그 자리를 기준으로.
+    func untuck() {
+        guard let panel, AppModel.shared.tucked else { return }
+        AppModel.shared.tuckedUndo = nil
+        let small = panel.frame
+        var frame = NSRectFromString(UserDefaults.standard.string(forKey: "tuckedFrom") ?? "")
+        if frame.width < 100 { frame.size = AppModel.shared.sizePreset.size }
+        let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
+        frame.origin.x = small.midX >= screen.midX ? small.maxX - frame.width : small.minX
+        frame.origin.y = small.maxY - frame.height
+        frame.origin.x = min(max(frame.origin.x, screen.minX), screen.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, screen.minY), screen.maxY - frame.height)
+        crossfade(out: 0.14, in: 0.26) { [self] in
+            AppModel.shared.tucked = false
+            applyTuckedChrome()
+            applySizeLimits()
+            panel.setFrame(frame, display: true, animate: false)
+            keepOnScreen(animate: false)
+        }
+        explainTuckOnce()
+        scheduleAutoCollapse()
+    }
+
+    /// 쓰는 중이면 접지 않는다: 마우스가 위에 있거나, 글을 적는 중이거나(커서가 입력칸에), 메뉴가 열려 있거나, 적던 글이 있으면.
+    /// 눌러서 펼치기만 했을 때(창이 앞에 왔을 뿐)는 마우스가 떠나면 접는다.
+    private func idleBlocked(_ panel: NSPanel) -> Bool {
+        let typing = panel.isKeyWindow && (panel.firstResponder is NSTextView || panel.firstResponder is NSTextField)
+        return hovering || typing || !(panel.childWindows ?? []).isEmpty || !AppModel.shared.draft.isEmpty
     }
 
     // MARK: 입력
 
     func focusAddField() {
+        untuck()
         let wasHidden = currentLayout == .small || AppModel.shared.showTrash || AppModel.shared.showStats || AppModel.shared.compact
         AppModel.shared.ensureListVisible()
         // 입력칸이 새로 그려진 뒤에 커서를 둔다. 펼치는 중이면 금방 한 번, 다 그린 뒤 한 번 더
@@ -354,6 +627,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// 바탕화면 모드에서도 잠깐 앞으로 꺼내 보여 준다. 다른 곳을 누르면 원래 자리로.
     func reveal() {
+        untuck()
         raised = true
         applyLevel()
         panel.makeKeyAndOrderFront(nil)
@@ -365,6 +639,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             releaseFocus()
             return
         }
+        untuck()
         raised = true
         applyLevel()
         panel.makeKeyAndOrderFront(nil)
@@ -435,6 +710,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         case kVK_ANSI_Comma where !shift:
             SettingsController.shared.show()
             return true
+        case kVK_ANSI_Equal:
+            // ⌘+ (⌘=) 크게 · ⌘- 작게
+            AppModel.shared.stepSize(1)
+            return true
+        case kVK_ANSI_Minus where !shift:
+            AppModel.shared.stepSize(-1)
+            return true
         case kVK_ANSI_1 where !shift, kVK_ANSI_2 where !shift, kVK_ANSI_3 where !shift, kVK_ANSI_4 where !shift:
             // ⌘1 작게 · ⌘2 세로 · ⌘3 가로 · ⌘4 크게
             let presets: [Int: SizePreset] = [kVK_ANSI_1: .small, kVK_ANSI_2: .tall, kVK_ANSI_3: .wide, kVK_ANSI_4: .large]
@@ -499,6 +781,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // 앱이 활성화되지 않은 채로 입력을 받으면 한글이 "ㅅㅡㅌ"처럼 낱자로 들어간다.
         if !NSApp.isActive { NSApp.activate() }
         updateFade()
+        scheduleAutoCollapse()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -512,6 +795,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             apply(.small)
         }
         updateFade()
+        scheduleAutoCollapse()
     }
 }
 

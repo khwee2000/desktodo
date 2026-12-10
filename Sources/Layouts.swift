@@ -22,7 +22,8 @@ struct SmallWidgetView: View {
                     .foregroundStyle(Grey.g400)
                     .padding(.leading, 4)
                 Spacer(minLength: 0)
-                IconButton("plus", size: 12, label: "적기 · 잠깐 펼쳤다가 다시 작게") {
+                WindowControls()
+                IconButton("square.and.pencil", size: 12, label: "적기 · 잠깐 펼쳤다가 다시 작게") {
                     PanelController.shared.focusAddField()
                 }
                 SettingsMenu()

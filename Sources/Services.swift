@@ -429,8 +429,12 @@ final class ClipboardWatcher {
 
 /// 하루에 한 번 todos.json을 Backups 폴더에 복사하고 14일치만 남긴다.
 enum Backup {
+    /// 백업은 늘 이 맥에(iCloud Drive를 써도 백업까지 올리지 않는다)
     static func folder(for fileURL: URL) -> URL {
-        fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        if ProcessInfo.processInfo.environment["DESKTODO_DATA_DIR"] != nil {
+            return fileURL.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+        }
+        return DataLocation.localDir.appendingPathComponent("Backups", isDirectory: true)
     }
 
     static func run(fileURL: URL) {
@@ -460,5 +464,192 @@ enum Permissions {
 
     private static func open(_ link: String) {
         if let url = URL(string: link) { MainActor.assumeIsolated { openExternal(url) } }
+    }
+}
+
+// MARK: - 미리 알림 연동(아이폰)
+
+/// 할 일을 미리 알림 앱의 '마이챙김' 목록과 맞춘다. iCloud면 아이폰에서도 보이고 알림이 온다.
+/// - 앱 → 미리 알림: 끝나지 않은 일을 넣고 고친다. 앱에서 끝내면 미리 알림도 완료, 앱에서 지우면 미리 알림도 지운다.
+/// - 미리 알림 → 앱: 아이폰에서 완료하면 앱에서도 완료. 아이폰에서 새로 적으면 앱에 들어온다("내일 3시 면접"도 알아듣는다).
+/// - 아이폰에서 지운 항목은 앱의 할 일을 지우지 않고 다시 만든다(데이터를 잃지 않게).
+@MainActor
+final class RemindersSync {
+    static let shared = RemindersSync()
+    private let listTitle = "마이챙김"
+    private var pending: Task<Void, Never>?
+    private var observer: NSObjectProtocol?
+    private var running = false
+    private var store: EKEventStore { CalendarFeed.shared.eventStore }
+
+    /// 할 일 id → 미리 알림 id(이 맥 안에서 바뀌지 않는 calendarItemIdentifier).
+    /// 외부 id는 iCloud에 올라가는 동안 바뀔 수 있어, 그걸로 짝을 지으면 같은 일이 '새로 적은 일'로 또 들어온다.
+    private var links: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "reminderLinks") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "reminderLinks") }
+    }
+
+    var authorized: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
+
+    func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { _ in
+            MainActor.assumeIsolated { RemindersSync.shared.syncSoon() }
+        }
+        enable()
+    }
+
+    /// 켜면 권한을 묻고 바로 맞춘다.
+    func enable() {
+        guard AppModel.shared.remindersSync, !Sandbox.active else { return }
+        switch EKEventStore.authorizationStatus(for: .reminder) {
+        case .fullAccess:
+            sync()
+        case .notDetermined:
+            store.requestFullAccessToReminders { granted, _ in
+                Task { @MainActor in
+                    if granted { RemindersSync.shared.sync() } else { AppModel.shared.store.show("미리 알림 권한이 없어요 · 시스템 설정에서 허용해 주세요", emoji: "⚠️") }
+                }
+            }
+        default:
+            AppModel.shared.store.show("미리 알림 권한이 꺼져 있어요 · 시스템 설정에서 허용해 주세요", emoji: "⚠️")
+        }
+    }
+
+    func syncSoon() {
+        guard AppModel.shared.remindersSync else { return }
+        pending?.cancel()
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self.sync()
+        }
+    }
+
+    func sync() {
+        guard AppModel.shared.remindersSync, authorized, !running, let list = ownList() else { return }
+        running = true
+        store.fetchReminders(matching: store.predicateForReminders(in: [list])) { fetched in
+            let reminders = fetched ?? []
+            Task { @MainActor in
+                RemindersSync.shared.apply(reminders, list: list)
+                RemindersSync.shared.running = false
+            }
+        }
+    }
+
+    private func apply(_ reminders: [EKReminder], list: EKCalendar) {
+        let todos = AppModel.shared.store
+        var links = self.links
+        var byID: [String: EKReminder] = [:]
+        for reminder in reminders { byID[reminder.calendarItemIdentifier] = reminder }
+        let linkedIDs = Set(links.values)
+
+        // 1. 아이폰에서 완료한 일 → 앱에서도 완료
+        for (todoID, itemID) in links {
+            guard let id = UUID(uuidString: todoID), let reminder = byID[itemID], reminder.isCompleted,
+                  let todo = todos.items.first(where: { $0.id == id }), !todo.done else { continue }
+            todos.toggle(id)
+        }
+
+        // 2. 아이폰에서 새로 적은 일 → 앱으로
+        for reminder in reminders where !reminder.isCompleted && !linkedIDs.contains(reminder.calendarItemIdentifier) {
+            var parsed = TodoParser.parse(reminder.title ?? "")
+            if let components = reminder.dueDateComponents, let date = Calendar.current.date(from: components) {
+                parsed.due = date
+                parsed.hasTime = components.hour != nil
+            }
+            guard !parsed.title.isEmpty else { continue }
+            let todo = Todo(parsed: parsed)
+            todos.insertSynced(todo)
+            links[todo.id.uuidString] = reminder.calendarItemIdentifier
+        }
+
+        // 3. 앱 → 미리 알림
+        let current = AppModel.shared.store.items
+        for todo in current where todo.linkedEventID == nil {
+            let key = todo.id.uuidString
+            let existing = links[key].flatMap { byID[$0] }
+            if todo.done {
+                if let existing, !existing.isCompleted {
+                    existing.isCompleted = true
+                    try? store.save(existing, commit: false)
+                }
+                continue
+            }
+            let reminder = existing ?? EKReminder(eventStore: store)
+            reminder.calendar = list
+            let changed = write(todo, into: reminder)
+            if changed || existing == nil {
+                try? store.save(reminder, commit: false)
+                links[key] = reminder.calendarItemIdentifier
+            }
+        }
+
+        // 4. 앱에서 지운 일 → 미리 알림에서도 지운다
+        let alive = Set(current.map { $0.id.uuidString })
+        for (todoID, itemID) in links where !alive.contains(todoID) {
+            if let reminder = byID[itemID] { try? store.remove(reminder, commit: false) }
+            links[todoID] = nil
+        }
+
+        try? store.commit()
+        self.links = links
+    }
+
+    /// 할 일 내용을 미리 알림에 옮겨 적는다. 바뀐 게 있으면 true.
+    private func write(_ todo: Todo, into reminder: EKReminder) -> Bool {
+        var changed = false
+        let title = todo.title
+        if reminder.title != title { reminder.title = title; changed = true }
+        if reminder.isCompleted { reminder.isCompleted = false; changed = true }
+
+        var components: DateComponents?
+        if let due = todo.due {
+            components = Calendar.current.dateComponents(todo.hasTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day], from: due)
+        }
+        if reminder.dueDateComponents != components {
+            reminder.dueDateComponents = components
+            reminder.alarms?.forEach { reminder.removeAlarm($0) }
+            if let components, todo.hasTime, let date = Calendar.current.date(from: components) {
+                reminder.addAlarm(EKAlarm(absoluteDate: date))
+            }
+            changed = true
+        }
+
+        let priority: Int = switch todo.priority {
+        case .high: 1
+        case .medium: 5
+        case .low: 9
+        case .none: 0
+        }
+        if reminder.priority != priority { reminder.priority = priority; changed = true }
+
+        let notes = ([todo.note] + todo.subtasks.map { "\($0.done ? "☑" : "☐") \($0.title)" }).filter { !$0.isEmpty }.joined(separator: "\n")
+        if (reminder.notes ?? "") != notes { reminder.notes = notes.isEmpty ? nil : notes; changed = true }
+        return changed
+    }
+
+    private func ownList() -> EKCalendar? {
+        if let id = UserDefaults.standard.string(forKey: "reminderListID"), let list = store.calendar(withIdentifier: id) { return list }
+        if let found = store.calendars(for: .reminder).first(where: { $0.title == listTitle && $0.allowsContentModifications }) {
+            UserDefaults.standard.set(found.calendarIdentifier, forKey: "reminderListID")
+            return found
+        }
+        let list = EKCalendar(for: .reminder, eventStore: store)
+        list.title = listTitle
+        list.cgColor = NSColor(hex: 0x3182F6).cgColor
+        guard let source = store.defaultCalendarForNewReminders()?.source
+            ?? store.sources.first(where: { $0.sourceType == .calDAV })
+            ?? store.sources.first(where: { $0.sourceType == .local }) else { return nil }
+        list.source = source
+        do {
+            try store.saveCalendar(list, commit: true)
+        } catch {
+            NSLog("DeskTodo reminders: \(error)")
+            return nil
+        }
+        UserDefaults.standard.set(list.calendarIdentifier, forKey: "reminderListID")
+        return list
     }
 }
