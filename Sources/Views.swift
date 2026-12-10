@@ -1547,6 +1547,8 @@ struct TuckedView: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    /// 마우스가 실제로 위에 있는지(펼치기는 잠깐 기다렸다가)
+    @State private var pointerInside = false
     /// 숨을 때 아이콘이 톡 내려앉는 연출
     @State private var landed = false
     /// 숫자가 바뀌면 배지가 통 튄다
@@ -1559,7 +1561,11 @@ struct TuckedView: View {
     static let cardHeight: CGFloat = 54
     static let gap: CGFloat = 6
     static let maxShown = 3
-    static let iconSize: CGFloat = 76
+    static let iconSize: CGFloat = 62
+    /// 펼친 카드 위 잡는 손잡이 높이(끌어서 창 옮기기)
+    static let handleHeight: CGFloat = 18
+    /// 마우스를 올리고 펼치기까지(그 전에 누르고 끌면 아이콘째 옮겨진다)
+    static let openDelay: TimeInterval = 0.25
 
     /// 카드로 보일 할 일: 오늘(지난 일 포함) → 다가오는 일 → 날짜 없는 일
     static func items(_ store: TodoStore, now: Date) -> [Todo] {
@@ -1596,9 +1602,24 @@ struct TuckedView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { bump = false }
         }
         .onHover { inside in
-            hovering = inside
-            PanelController.shared.setTuckedHover(inside)
-            if !inside { model.tuckedUndo = nil }
+            pointerInside = inside
+            if inside {
+                openWhenSettled()
+            } else {
+                hovering = false
+                PanelController.shared.setTuckedHover(false)
+                model.tuckedUndo = nil
+            }
+        }
+    }
+
+    /// 잠깐 머무르면 펼친다. 마우스를 누르고 있으면(창을 끌어 옮기는 중) 놓을 때까지 기다린다.
+    private func openWhenSettled() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.openDelay) {
+            guard pointerInside, !hovering else { return }
+            if NSEvent.pressedMouseButtons & 1 != 0 { return openWhenSettled() }
+            hovering = true
+            PanelController.shared.setTuckedHover(true)
         }
     }
 
@@ -1608,7 +1629,7 @@ struct TuckedView: View {
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
-            .frame(width: 64, height: 64)
+            .frame(width: 52, height: 52)
             .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
             .overlay(alignment: .topTrailing) {
                 if badge > 0 {
@@ -1670,8 +1691,23 @@ struct TuckedView: View {
             }
         }
         .animation(motion(.spring(response: 0.4, dampingFraction: 0.78)), value: shown.map(\.id))
-        .padding(.top, 8)
         .padding(.horizontal, 8)
+        .safeAreaInset(edge: .top, spacing: 0) { handle }
+    }
+
+    /// 펼친 카드 위 손잡이: 끌어서 위젯을 옮긴다
+    private var handle: some View {
+        Capsule()
+            .fill(.white.opacity(0.95))
+            .frame(width: 36, height: 5)
+            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.handleHeight)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .onHover { inside in (inside ? NSCursor.openHand : NSCursor.arrow).set() }
+            .help("끌어서 옮기기")
+            .accessibilityHidden(true)
     }
 
     private func undoPill(_ done: String) -> some View {

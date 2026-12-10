@@ -425,7 +425,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let undo = AppModel.shared.tuckedUndo != nil
         let footer: CGFloat = undo ? 34 : (count > shown ? 28 : 0)
         let cards = CGFloat(shown) * TuckedView.cardHeight + CGFloat(shown - 1) * TuckedView.gap
-        return NSSize(width: TuckedView.cardWidth + 16, height: 8 + cards + footer + 14)
+        return NSSize(width: TuckedView.cardWidth + 16, height: TuckedView.handleHeight + cards + footer + 14)
     }
 
     /// 숨은 창이 화면 오른쪽에 붙어 있는지(펼친 카드를 그쪽에 맞춘다)
